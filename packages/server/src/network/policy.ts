@@ -51,14 +51,21 @@ function approve(address: string, family: number, allowPrivate: boolean, allowRe
   return { address, family } as const
 }
 
-export function createResolver(allowedHosts: string[], reservedHost?: string): Network['resolve'] {
-  const reservedTarget = reservedHost && hostname(reservedHost)
+export function createResolver(
+  allowedHosts: string[],
+  reservedHost?: string | string[],
+): Network['resolve'] {
+  const reservedTargets = new Set(
+    (Array.isArray(reservedHost) ? reservedHost : reservedHost ? [reservedHost] : [])
+      .map(hostname)
+      .filter(Boolean),
+  )
   const localHosts = new Set(allowedHosts.map((host) => hostname(host.trim())).filter(Boolean))
   return async (value, signal) => {
     const host = hostname(value)
     if (!host || metadataNames.has(host)) throw new NetworkError('Destination not permitted')
     const allowPrivate = localHosts.has(host)
-    const allowReserved = host === reservedTarget
+    const allowReserved = reservedTargets.has(host)
     const family = isIP(host)
     if (family) return approve(host, family, allowPrivate, allowReserved)
 

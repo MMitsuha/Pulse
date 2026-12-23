@@ -7,6 +7,33 @@ const methods = ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']
 const fields: Field[] = [
   urlField(),
   {
+    key: 'maxRedirects',
+    type: 'number',
+    integer: true,
+    min: 0,
+    max: 10,
+    default: 0,
+    advanced: true,
+    label: { zh: '重定向上限', en: 'Redirect limit' },
+    description: {
+      zh: 'GET 和 HEAD 可选，0 表示不跟随。',
+      en: 'Optional for GET and HEAD. Zero disables redirects.',
+    },
+  },
+  {
+    key: 'redirectOrigin',
+    type: 'text',
+    secret: true,
+    redirectTarget: true,
+    advanced: true,
+    label: { zh: '额外允许的 HTTPS 来源', en: 'Additional HTTPS origin' },
+    placeholder: 'https://login.example.com',
+    description: {
+      zh: '默认仅同源。可指定一个 HTTPS 来源，跨来源时不转发自定义请求头。',
+      en: 'Same origin by default. Custom headers are removed when crossing to the configured origin.',
+    },
+  },
+  {
     key: 'method',
     advanced: true,
     type: 'select',
@@ -98,9 +125,20 @@ const validate = validator(fields, (values) => {
   }
   if (method === 'HEAD' && (keyword || values.jsonCondition))
     throw new Problem(400, 'invalid_monitor_config')
+  if (values.maxRedirects && !['GET', 'HEAD'].includes(method))
+    throw new Problem(400, 'invalid_field', 'maxRedirects')
+  let redirectOrigin: string | undefined
+  if (values.redirectOrigin) {
+    const dest = new URL(endpoint(values.redirectOrigin))
+    if (!values.maxRedirects || dest.protocol !== 'https:' || dest.href !== dest.origin + '/')
+      throw new Problem(400, 'invalid_field', 'redirectOrigin')
+    redirectOrigin = dest.origin
+  }
   const jsonCondition = parseCondition(values.jsonCondition)
   return {
     url: endpoint(values.url),
+    ...(redirectOrigin ? { redirectOrigin } : {}),
+    ...(values.maxRedirects ? { maxRedirects: Number(values.maxRedirects) } : {}),
     method,
     statusCodes: acceptedCodes(values.statusCodes),
     headers: requestHeaders(values.headers),
@@ -117,7 +155,31 @@ export const httpPlugin = defineMonitor({
   validate,
   check: networkCheck(validate, 'HTTP request failed', async ({ config, network, signal }) => {
     const { url, method, headers, body, keyword, jsonCondition, statusCodes } = config
-    const response = await network.request(url, { method, headers, body, signal, maxBytes: 1024 * 1024 })
+    const origin = new URL(url).origin
+    let options = { method, headers, body, signal, maxBytes: 1024 * 1024 }
+    let current = url
+    let response = await network.request(current, options)
+    for (
+      let step = 0;
+      config.maxRedirects &&
+      [301, 302, 303, 307, 308].includes(response.status) &&
+      response.headers.location;
+      step++
+    ) {
+      if (step >= config.maxRedirects)
+        return { ok: false, code: response.status, message: 'Redirect limit reached' }
+      const dest = new URL(response.headers.location, current)
+      if (
+        (dest.origin !== origin && dest.origin !== config.redirectOrigin) ||
+        dest.username ||
+        dest.password
+      )
+        return { ok: false, code: response.status, message: 'Redirect blocked' }
+      if (dest.origin !== origin) options = { ...options, headers: {} }
+      dest.hash = ''
+      current = endpoint(dest.href)
+      response = await network.request(current, options)
+    }
     const code = response.status
     const accepted = statusCodes.split(',').some((range) => {
       const [start, end = start] = range.split('-').map(Number)

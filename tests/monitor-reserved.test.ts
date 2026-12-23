@@ -169,3 +169,36 @@ it('requires admin sessions for granting, revoking, or retargeting a reserved mo
     await f.close()
   }
 })
+
+it('an explicit HTTPS redirect can only inherit the current monitor reserved-address grant', async () => {
+  const f = await fixture()
+  try {
+    const ctx = f.app.ctx
+    const provider = ctx.get('providers')!.monitors.get('http')!
+    const config = provider.validate({
+      url: 'https://app.example.test/',
+      maxRedirects: 2,
+      redirectOrigin: 'https://login.example.test',
+    })
+    const scoped = ctx.get('monitorNetwork')!(provider.fields, {
+      config,
+      allowPrivate: true,
+      allowReserved: true,
+    })
+    const fake = { address: '198.18.1.2', family: 4 }
+    lookup.mockResolvedValue([fake])
+    await expect(scoped.resolve('login.example.test', signal)).resolves.toEqual(fake)
+    await expect(scoped.resolve('other.example.test', signal)).rejects.toThrow()
+    await expect(
+      ctx.get('monitorNetwork')!(provider.fields, { config, allowPrivate: true }).resolve(
+        'login.example.test',
+        signal,
+      ),
+    ).rejects.toThrow()
+    lookup.mockResolvedValue([{ address: '10.1.2.3', family: 4 }])
+    await expect(scoped.resolve('login.example.test', signal)).rejects.toThrow()
+    await expect(scoped.resolve('app.example.test', signal)).resolves.toMatchObject({ family: 4 })
+  } finally {
+    await f.close()
+  }
+})

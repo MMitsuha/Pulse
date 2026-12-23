@@ -10,6 +10,8 @@ export interface Field {
   destination?: boolean
   /** Declares the single target eligible for a monitor-scoped internal network grant. */
   target?: 'host' | 'url'
+  /** Optional exact HTTPS destination. Never inherits a private network grant. */
+  redirectTarget?: boolean
   placeholder?: string
   description?: Localized
   default?: string | number | boolean | Config

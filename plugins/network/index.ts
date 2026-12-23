@@ -20,8 +20,13 @@ export function networkPlugin(allowedHosts: string[]) {
         const value = job.config[target.key]
         if (typeof value !== 'string' || !value) return network
         const host = target.target === 'url' ? new URL(value).hostname : value
+        const reservedTargets = [host]
+        const redirect = fields.find((field) => field.redirectTarget)
+        const origin = redirect && job.config[redirect.key]
+        if (typeof origin === 'string' && origin && job.allowReserved)
+          reservedTargets.push(new URL(origin).hostname)
         return createNetwork(job.allowPrivate === true ? [...allowedHosts, host] : allowedHosts, {
-          reservedHost: job.allowReserved === true ? host : undefined,
+          reservedHost: job.allowReserved === true ? reservedTargets : undefined,
         })
       })
     },

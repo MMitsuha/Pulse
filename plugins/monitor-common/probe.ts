@@ -1,3 +1,4 @@
+import { maxCheckTimeoutMs } from '@pulse/types'
 import {
   parseFields,
   networkFailure,
@@ -31,7 +32,7 @@ export function networkCheck<T extends Config>(
 ): MonitorProvider['check'] {
   return async (input) => {
     const start = performance.now()
-    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(30_000)])
+    const signal = AbortSignal.any([input.signal, AbortSignal.timeout(maxCheckTimeoutMs)])
     let result: CheckResult
     try {
       signal.throwIfAborted()
@@ -51,6 +52,6 @@ export function networkCheck<T extends Config>(
               : failure,
       }
     }
-    return { ...result, latencyMs: Math.round(performance.now() - start) }
+    return { ...result, latencyMs: Math.round(result.latencyMs ?? performance.now() - start) }
   }
 }

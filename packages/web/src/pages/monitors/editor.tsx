@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { CalendarClock, Plus, Trash2 } from 'lucide-react'
+import { maxCheckTimeoutMs } from '@pulse/types'
 import type {
   Monitor,
   MonitorSaved,
@@ -352,7 +353,7 @@ function Editor({
                       name="timeoutMs"
                       type="number"
                       min={100}
-                      max={30000}
+                      max={maxCheckTimeoutMs}
                       required
                       defaultValue={monitor?.timeoutMs ?? 10000}
                     />

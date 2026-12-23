@@ -7,7 +7,13 @@ import type { Principal } from '@pulse/sdk'
 export function originMatches(req: IncomingMessage, publicOrigin?: string) {
   const { origin, host } = req.headers
   if (!origin) return true
-  if (publicOrigin) return origin === publicOrigin
+  if (publicOrigin) {
+    if (!publicOrigin.includes(',')) return origin === publicOrigin
+    return (
+      publicOrigin.split(',').includes(origin) &&
+      (origin === 'https://' + host || origin === 'http://' + host)
+    )
+  }
   return origin === 'http://' + host || origin === 'https://' + host
 }
 export function attachSocket(ctx: Context, server: Server, publicOrigin?: string) {

@@ -1,3 +1,4 @@
+import { maxCheckTimeoutMs } from '@pulse/types'
 import http, { type IncomingMessage } from 'node:http'
 import https from 'node:https'
 import { isIP } from 'node:net'
@@ -24,7 +25,7 @@ type RequestOptions = Parameters<Network['request']>[1]
 type Response = Awaited<ReturnType<Network['request']>>
 
 async function bounded<T>(signal: AbortSignal, run: (active: AbortSignal) => Promise<T>): Promise<T> {
-  const timeout = AbortSignal.timeout(30_000)
+  const timeout = AbortSignal.timeout(maxCheckTimeoutMs)
   const active = AbortSignal.any([signal, timeout])
   try {
     active.throwIfAborted()
@@ -83,7 +84,7 @@ async function readResponse(response: IncomingMessage, limit: number): Promise<R
 
 export function createNetwork(
   allowedHosts: string[] = [],
-  options: { reservedHost?: string } = {},
+  options: { reservedHost?: string | string[] } = {},
 ): Network {
   const resolve = createResolver(allowedHosts, options.reservedHost)
   return {

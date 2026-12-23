@@ -4,6 +4,7 @@ export const states = ['UP', 'DOWN', 'DEGRADED', 'PENDING', 'PAUSED', 'MAINTENAN
 export type Status = (typeof states)[number]
 export const levels = ['Info', 'Warning', 'Critical'] as const
 export type Severity = (typeof levels)[number]
+export const maxCheckTimeoutMs = 60_000
 export const maintenanceLimit = 50
 const windowTitle = z.string().trim().min(1).max(120)
 export const windowSchema = z
@@ -44,7 +45,7 @@ export const monitorSchema = z.object({
   allowPrivate: z.boolean().default(false),
   allowReserved: z.boolean().default(false),
   intervalSec: z.number().int().min(5).max(86400).default(60),
-  timeoutMs: z.number().int().min(100).max(30000).default(10000),
+  timeoutMs: z.number().int().min(100).max(maxCheckTimeoutMs).default(10000),
   retries: z.number().int().min(0).max(5).default(1),
   failureThreshold: z.number().int().min(1).max(100).default(2),
   responseThresholdMs: z.number().int().min(0).max(300000).default(0),

@@ -1,3 +1,4 @@
+import { maxCheckTimeoutMs } from '@pulse/types'
 import { connect } from 'node:net'
 import WebSocket from 'ws'
 import { defineMonitor, type Field } from '@pulse/sdk'
@@ -26,7 +27,7 @@ export const websocketPlugin = defineMonitor({
       followRedirects: false,
       perMessageDeflate: false,
       maxPayload: 65_536,
-      handshakeTimeout: 30_000,
+      handshakeTimeout: maxCheckTimeoutMs,
     })
     const stop = () => socket.terminate()
     signal.addEventListener('abort', stop, { once: true })

@@ -5,9 +5,17 @@ import { createApp, type App } from './app'
 async function main() {
   const env = process.env
   const port = Number(env.PORT ?? 3001)
-  const origin = env.PULSE_ORIGIN ? new URL(env.PULSE_ORIGIN).origin : undefined
+  const origins = env.PULSE_ORIGIN?.split(',')
+    .filter((v) => v.trim())
+    .map((v) => new URL(v.trim()).origin)
+  if (
+    origins?.length &&
+    (!origins.every((v) => /^https?:\/\//.test(v)) ||
+      origins.some((v) => v.split(':')[0] !== origins[0].split(':')[0]))
+  )
+    throw new Error('invalid_origin')
+  const origin = origins?.join(',') || undefined
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('invalid_port')
-  if (origin && !/^https?:\/\//.test(origin)) throw new Error('invalid_origin')
   let app: App | undefined
   try {
     app = await createApp({

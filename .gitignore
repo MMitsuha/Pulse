@@ -14,3 +14,18 @@ test-results/
 playwright-report/
 .vite/
 *.log
+
+# Locally rendered Kubernetes manifests, exports and bootstrap material
+/deploy/kubernetes/workload.yaml
+/deploy/kubernetes/routes.yaml
+/deploy/kubernetes/*.local.*
+/deploy/kubernetes/*secret*.yaml
+/deploy/kubernetes/*secret*.yml
+/workload.yaml
+/routes.yaml
+/pulse*.tar
+/pulse*.tar.gz
+/pulse*.tar.gz.sha256
+migration-report.json
+*.kubeconfig
+*.key

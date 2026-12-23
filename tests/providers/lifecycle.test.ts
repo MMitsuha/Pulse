@@ -29,7 +29,7 @@ it('unregisters a disabled monitor and releases its pending network work with th
     await runtime.install(registryPlugin)
     for (const plugin of monitorPlugins) await runtime.install(plugin)
     const monitors = runtime.ctx.get('providers')!.monitors
-    expect(monitors.size).toBe(6)
+    expect(monitors.size).toBe(monitorPlugins.length)
     const server = createServer((socket) => socket.resume())
     const port = await listen(server)
     const connected = once(server, 'connection')
@@ -42,9 +42,9 @@ it('unregisters a disabled monitor and releases its pending network work with th
     await expect(check).resolves.toMatchObject({ ok: false })
     await closed
     expect(monitors.has('websocket')).toBe(false)
-    expect(monitors.size).toBe(5)
+    expect(monitors.size).toBe(monitorPlugins.length - 1)
     await runtime.configure('monitor-websocket', { enabled: true })
-    expect(monitors.size).toBe(6)
+    expect(monitors.size).toBe(monitorPlugins.length)
   } finally {
     await runtime.stop()
   }
@@ -62,6 +62,7 @@ it('refuses inconsistent address pins without letting socket libraries perform a
     resolve: async () => ({ address: '127.0.0.1', family: 6 as const }),
   }
   for (const [id, config] of [
+    ['ping', { host: 'fixture.test' }],
     ['dns', { host: 'fixture.test' }],
     ['tcp', { host: 'fixture.test', port }],
     ['tls', { host: 'fixture.test', port }],

@@ -20,10 +20,16 @@ RUN corepack pnpm build
 FROM deps AS production-deps
 RUN --mount=type=cache,id=pulse-pnpm,target=/pnpm/store corepack pnpm --filter pulse install --store-dir=/pnpm/store --prod --frozen-lockfile
 
-FROM node:24.23.0-bookworm-slim
+FROM node:24.23.0-bookworm-slim AS runtime
 WORKDIR /opt/pulse
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3001 PULSE_DATA_DIR=/data
+# Use unprivileged ICMP datagram sockets, without file capabilities or setuid.
+RUN apt-get update && apt-get install -y --no-install-recommends iputils-ping \
+    && install -m 0755 /usr/bin/ping /tmp/ping && mv /tmp/ping /usr/bin/ping \
+    && rm -rf /var/lib/apt/lists/*
 RUN mkdir /data && chown node:node /data && chmod 700 /data
+
+FROM runtime
 COPY --from=production-deps /opt/pulse/node_modules ./node_modules
 COPY --from=build /opt/pulse/dist/pulse.mjs ./dist/pulse.mjs
 COPY --from=build /opt/pulse/packages/web/dist ./packages/web/dist

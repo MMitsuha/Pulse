@@ -53,7 +53,7 @@ export const headCheck = defineMonitor({
 
 导入该对象并将它加入审核清单，运行工作区安装更新锁文件，测试后重建部署包。管理员启用 `monitor-health-head` 后，创建监控时会自动出现该类型与 URL 表单。这个过程不需要修改调度器、状态机或监控编辑器。
 
-在监控提供器的唯一目标字段上声明 `target: 'url'` 或 `target: 'host'` 即可显示内网和保留地址选项。调度器从经过校验的配置提取单个主机。使用传入的 network 对象才能继承此次检查的许可。标记为 `advanced: true` 的字段会归入「更多配置」。
+在监控提供器的唯一目标字段上声明 `target: 'url'` 或 `target: 'host'` 即可显示内网和保留地址选项。调度器从经过校验的配置提取主机。HTTP 提供器可另用一个 `redirectTarget: true` 字段显式声明允许跳转的 HTTPS 来源，该来源只可继承保留地址许可。使用传入的 network 对象才能继承此次检查的许可。标记为 `advanced: true` 的字段会归入「更多配置」。
 
 ## 新增通知渠道
 

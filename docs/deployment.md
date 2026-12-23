@@ -17,16 +17,16 @@ curl --fail http://127.0.0.1:3001/healthz
 
 将项目根目录的 `.env.example` 复制为 `.env`，只填需要修改的项。Compose 自动读取该文件。直接运行 Node 时请通过进程环境设置变量。修改后重新执行 `docker compose up -d`。
 
-| 变量                              | 默认值与用途                                                                                          |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `PULSE_BIND`、`PULSE_PORT`        | 宿主机默认绑定 `127.0.0.1:3001`                                                                       |
-| `PULSE_ORIGIN`                    | 浏览器访问的唯一来源，如 `https://pulse.example.org`。设置 HTTPS 来源时启用 Secure Cookie             |
-| `PULSE_SETUP_CODE`                | 首次初始化额外需要的代码。远程首次启动前设置一个独立随机值，初始化完成后可移除                        |
-| `PULSE_PRIVATE_HOSTS`             | 逗号分隔的精确主机名或 IP。只为已获授权的内网服务和通知目标添加例外                                   |
-| `PULSE_MASTER_KEY`                | 可选，32 个随机字节的 Base64 编码，可用 `openssl rand -base64 32` 生成。留空时使用 `/data/master.key` |
-| `DATABASE_URL`                    | 留空选择 SQLite。填写 PostgreSQL 连接串时会在目标数据库自动迁移                                       |
-| `HOST`、`PORT`                    | Node 直接运行时默认 `127.0.0.1` 和 `3001`。容器内部固定监听 `0.0.0.0:3001`                            |
-| `PULSE_DATA_DIR`、`PULSE_WEB_DIR` | 直接运行 Node 时默认 `./data` 和 `./packages/web/dist`                                                |
+| 变量                              | 默认值与用途                                                                                                                                      |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PULSE_BIND`、`PULSE_PORT`        | 宿主机默认绑定 `127.0.0.1:3001`                                                                                                                   |
+| `PULSE_ORIGIN`                    | 逗号分隔的同协议来源，例如 `https://pulse.example.org,https://pulse.example.lan`。使用 HTTPS 时启用 Secure Cookie，多域名要求 Origin 与 Host 对应 |
+| `PULSE_SETUP_CODE`                | 首次初始化额外需要的代码。远程首次启动前设置一个独立随机值，初始化完成后可移除                                                                    |
+| `PULSE_PRIVATE_HOSTS`             | 逗号分隔的精确主机名或 IP。只为已获授权的内网服务和通知目标添加例外                                                                               |
+| `PULSE_MASTER_KEY`                | 可选，32 个随机字节的 Base64 编码，可用 `openssl rand -base64 32` 生成。留空时使用 `/data/master.key`                                             |
+| `DATABASE_URL`                    | 留空选择 SQLite。填写 PostgreSQL 连接串时会在目标数据库自动迁移                                                                                   |
+| `HOST`、`PORT`                    | Node 直接运行时默认 `127.0.0.1` 和 `3001`。容器内部固定监听 `0.0.0.0:3001`                                                                        |
+| `PULSE_DATA_DIR`、`PULSE_WEB_DIR` | 直接运行 Node 时默认 `./data` 和 `./packages/web/dist`                                                                                            |
 
 切换主密钥不会自动重新加密已有数据。启动校验不通过时，恢复原来的密钥。请勿把凭据、初始化代码或连接串提交到 Git、粘贴到工单或收录在日志里。仅授予部署账户读取环境文件的权限。
 
@@ -58,6 +58,10 @@ location / {
 ```
 
 应用按直连 IP 限制登录与改密请求，默认不信任转发头。同一反向代理后的用户可能共用限流桶。可在代理层增加按客户端划分的限流。对外仅开放状态页时，只放行 `/status/`、`/api/public/status/`、`/assets/` 和 `/favicon.svg`，管理入口留在受保护的网络中。
+
+## Kubernetes
+
+参考 [K3s 部署模板和运维说明](../deploy/kubernetes/README.md)。模板适用于单副本 SQLite、节点本地镜像、Traefik 和 cert-manager。公网路由应在初始管理员设置完成后启用。
 
 ## 使用 PostgreSQL
 

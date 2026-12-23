@@ -1,0 +1,70 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: pulse-tls
+  namespace: pulse
+spec:
+  secretName: pulse-tls
+  dnsNames: ["${PULSE_LAN_HOST}"]
+  duration: 24h
+  renewBefore: 8h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  issuerRef:
+    kind: ClusterIssuer
+    name: "${PULSE_ISSUER}"
+---
+apiVersion: traefik.io/v1alpha1
+kind: Middleware
+metadata:
+  name: https
+  namespace: pulse
+spec:
+  redirectScheme:
+    scheme: https
+    permanent: true
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: pulse-web
+  namespace: pulse
+spec:
+  entryPoints: [web]
+  routes:
+    - kind: Rule
+      match: 'Host(`${PULSE_LAN_HOST}`)'
+      middlewares:
+        - name: https
+      services:
+        - { name: pulse, port: 3001 }
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: pulse-websecure
+  namespace: pulse
+spec:
+  entryPoints: [websecure]
+  routes:
+    - kind: Rule
+      match: 'Host(`${PULSE_LAN_HOST}`)'
+      services:
+        - { name: pulse, port: 3001 }
+  tls:
+    secretName: pulse-tls
+---
+apiVersion: traefik.io/v1alpha1
+kind: IngressRoute
+metadata:
+  name: pulse-cloudflare
+  namespace: pulse
+spec:
+  entryPoints: [cloudflare]
+  routes:
+    - kind: Rule
+      match: 'Host(`${PULSE_PUBLIC_HOST}`)'
+      services:
+        - { name: pulse, port: 3001 }

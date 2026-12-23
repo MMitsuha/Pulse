@@ -14,8 +14,8 @@ export function urlField(websocket = false): Field {
     secret: true,
     label: { en: 'Endpoint URL', zh: '目标 URL' },
     description: {
-      en: `${schemes} · No redirects`,
-      zh: `${schemes} · 不跟随重定向`,
+      en: websocket ? `${schemes} · No redirects` : schemes,
+      zh: websocket ? `${schemes} · 不跟随重定向` : schemes,
     },
   }
 }

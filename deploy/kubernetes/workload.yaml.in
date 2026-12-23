@@ -1,0 +1,109 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  namespace: pulse
+  name: pulse
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pulse
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pulse
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: "${PULSE_NODE}"
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      # This single-stack cluster needs the node's IPv6 stack for dual-stack probes.
+      hostNetwork: true
+      # Match the LAN resolver to the same gateway that routes Fake-IP targets.
+      dnsPolicy: Default
+      terminationGracePeriodSeconds: 40
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pulse
+          image: "${PULSE_IMAGE}"
+          imagePullPolicy: Never
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          env:
+            - name: HOST
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.hostIP
+            - name: PORT
+              value: "${PULSE_HOST_PORT}"
+            - name: PULSE_ORIGIN
+              value: "https://${PULSE_PUBLIC_HOST},https://${PULSE_LAN_HOST}"
+            - name: PULSE_SETUP_CODE
+              valueFrom:
+                secretKeyRef:
+                  name: pulse-bootstrap
+                  key: setup-code
+          ports:
+            - name: http
+              containerPort: ${PULSE_HOST_PORT}
+              hostPort: ${PULSE_HOST_PORT}
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 3
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 4
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: "1"
+              memory: 512Mi
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 32Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: pulse
+  namespace: pulse
+spec:
+  selector:
+    app.kubernetes.io/name: pulse
+  ports:
+    - name: http
+      port: 3001
+      targetPort: http

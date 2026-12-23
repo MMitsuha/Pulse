@@ -17,6 +17,7 @@ const valid = {
     keyword: 'private',
     jsonCondition: { path: 'secret', op: 'eq', value: 'private' },
   },
+  ping: { host: 'fixture.test' },
   tcp: { host: 'fixture.test', port: 80 },
   dns: { host: 'fixture.test', expectedAddress: '192.168.1.2' },
   tls: { host: 'fixture.test' },
@@ -25,7 +26,7 @@ const valid = {
 }
 
 describe('monitor registration and configuration', () => {
-  it('registers six independently loadable providers with bilingual forms and safe round trips', () => {
+  it('registers seven independently loadable providers with bilingual forms and safe round trips', () => {
     const ids = Object.keys(valid)
     expect([...registered.keys()].sort()).toEqual([...ids].sort())
     expect(monitorPlugins.map((p) => p.id).sort()).toEqual(ids.map((id) => 'monitor-' + id).sort())
