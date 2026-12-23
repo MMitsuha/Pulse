@@ -61,11 +61,22 @@ docker compose up -d
 | <img src="docs/images/checks-mobile.png" width="210" alt="筛选失败记录并导出 CSV"> | <img src="docs/images/timeline-mobile.png" width="210" alt="故障确认、解决和内部备注"> | <img src="docs/images/maintenance-mobile.png" width="210" alt="为多项服务安排维护"> | <img src="docs/images/public-mobile.png" width="210" alt="用户可查看的公开服务状态"> |
 
 - **检测服务**　检查 HTTP 状态码、关键词和 JSON 字段，探测 TCP、DNS、TLS 证书与 WebSocket，或让定时任务主动上报心跳。
+- **定位异常**　从概览点击服务状态，或在监控列表选择[「需关注」](docs/monitors.md#查找需要关注的服务)，查看故障、性能下降和未达到故障阈值的连续失败。可按类型、分组和标签进一步筛选。
 - **排查故障**　按结果、时间和重试情况筛选采样，导出最近 2,000 条匹配记录。在故障时间线中写下处置和复盘备注。
 - **安排维护**　选择多个服务立即维护、预约时段或提前结束。维护期间停止检测和自动告警，手动暂停的服务保持暂停。
 - **发布状态**　为不同受众创建独立页面，展示 30 天可用率、故障和维护公告。内部监控地址、凭据和处置备注不会随页面公开。
 
 <sub>截图来自隔离的本机测试环境。概览中的 24 小时历史由加速时钟下的回环 HTTP 检测生成。</sub>
+
+### 值班与报表
+
+- [证书到期中心](docs/certificates.md)按 7、14、30 天筛选 TLS 监控。[多地域探针](docs/probes.md)可独立对照各地最近 36 次检测。
+- [SLA 月报](docs/reports.md)展示逐服务可用率、故障时长和剩余错误预算，支持 CSV 导出。概览与监控详情可查看 P95 和 P99 响应时间。
+- [复制监控与模板](docs/monitors.md#复制监控与复用模板)复用检测设置。维护计划支持按周、按月重复。状态页可按监控分组或一次添加全部服务。
+- 设置[上游依赖](docs/dependencies.md)可在上游故障时暂缓下游通知。通知策略可选中英文，在消息模板页预览六种场景。处理故障时可[导出 Markdown 复盘报告](docs/incident-reports.md)，其中包含内部备注，分享前请核对内容。
+
+> [!IMPORTANT]
+> 本次升级会自动迁移到数据库版本 8。启动新版前请备份数据库和实例主密钥。配置导出不包含历史数据、探针注册和探针令牌。
 
 ## 文档
 

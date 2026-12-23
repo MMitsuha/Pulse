@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import {
+  notificationLanguageSchema,
+  notificationScenarios,
   templateSchema,
   templateVariables,
   type TemplateVars,
@@ -8,6 +10,7 @@ import {
 } from '@pulse/types'
 import { definePlugin, Problem } from '@pulse/sdk'
 import { render } from '@pulse/server'
+import { example } from './example'
 
 const defaults = Object.fromEntries(
   templateVariables.map((key) => [key, '‹' + key + '›']),
@@ -44,13 +47,16 @@ export const templatesPlugin = definePlugin({
     api.route(ctx, 'POST', '/templates', 'admin', ({ body }) => save(body))
     api.route(ctx, 'PUT', '/templates/:id', 'admin', ({ params, body }) => save(body, params.id))
     api.route(ctx, 'POST', '/templates/preview', 'admin', ({ body }) => {
-      const { template, variables } = z
+      const { template, variables, scenario, language } = z
         .object({
-          template: templateSchema,
+          template: templateSchema.nullable(),
+          scenario: z.enum(notificationScenarios).optional(),
+          language: notificationLanguageSchema.default('en'),
           variables: z.record(z.string(), z.string().max(512)).default({}),
         })
         .parse(body)
-      return render(template, { ...defaults, ...variables })
+      if (!template) return render(null, example(scenario ?? 'down', language))
+      return render(template, { ...(scenario ? example(scenario, language) : defaults), ...variables })
     })
     api.route(ctx, 'DELETE', '/templates/:id', 'admin', async ({ params }) => {
       await db.tx(async (q) => {

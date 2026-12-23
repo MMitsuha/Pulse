@@ -34,8 +34,8 @@ export function IncidentNote({ id }: { id: string }) {
       <Field
         label={t('内部备注', 'Internal note')}
         hint={t(
-          '仅控制台可见，不发送通知。',
-          'Visible in the console only. No notification will be sent.',
+          '有读取权限的用户可见，复盘报告会包含备注。不会发送通知。',
+          'Visible to readers and included in incident reports. No notification will be sent.',
         )}
       >
         <textarea

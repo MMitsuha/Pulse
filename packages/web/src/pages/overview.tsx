@@ -4,6 +4,7 @@ import { ArrowRight, Activity, MonitorCheck, CircleCheck, TriangleAlert, Timer }
 import { states, type Monitor, type Period, type OverviewData } from '@pulse/types'
 import { Heading, Failure, Loading } from '../components/common'
 import { Metrics } from '../components/metrics'
+import { Percentiles } from '../components/percentiles'
 import { System } from '../components/system'
 import { HistoryPanel, Range } from '../components/history'
 import { State, Strip, statusInfo } from '../components/monitor-status'
@@ -39,13 +40,21 @@ function ServiceBreakdown({ data }: { data: OverviewData }) {
         {states.map((status) => {
           const info = statusInfo[status]
           return (
-            <div key={status} className="spread text-[13px]">
-              <div className="row text-muted-foreground">
+            <Link
+              key={status}
+              to="/monitors"
+              search={{ status }}
+              className="spread group -mx-2 rounded-md px-2 py-1 text-[13px] hover:bg-muted"
+            >
+              <span className="row text-muted-foreground group-hover:text-foreground">
                 <info.icon size={15} style={{ color: info.color }} />
                 {info[lang]}
-              </div>
-              <strong className="font-medium">{data.counts[status]}</strong>
-            </div>
+              </span>
+              <span className="row">
+                <strong className="font-medium">{data.counts[status]}</strong>
+                <ArrowRight size={13} className="text-muted-foreground group-hover:text-foreground" />
+              </span>
+            </Link>
           )
         })}
       </div>
@@ -118,6 +127,7 @@ export function Overview() {
           [t('平均响应时间', 'Avg. response'), number(data.latencyMs, ' ms'), Timer],
         ]}
       />
+      <Percentiles range={range} />
       <div className="grid min-w-0 gap-5 xl:grid-cols-[minmax(0,2.2fr)_minmax(265px,1fr)]">
         <HistoryPanel history={data} range={range} latency={latency} setLatency={setLatency} />
         <ServiceBreakdown data={data} />

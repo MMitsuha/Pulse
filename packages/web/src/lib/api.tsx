@@ -86,6 +86,7 @@ export function useLive() {
         } else if (message.type === 'invalidate') {
           if (message.topic === 'monitors') {
             pending.add('/overview')
+            pending.add('/certificates')
             if (message.id) monitors.add(message.id)
             else {
               pending.add('/monitors')

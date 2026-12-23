@@ -1,9 +1,20 @@
 import { useState, useEffect } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation } from '@tanstack/react-query'
-import { CircleAlert, CircleCheck, Clock3, CheckCheck, Eye, Inbox, Search } from 'lucide-react'
+import {
+  CircleAlert,
+  CircleCheck,
+  Clock3,
+  CheckCheck,
+  Download,
+  Eye,
+  Inbox,
+  LoaderCircle,
+  Search,
+} from 'lucide-react'
 import { levels, type Incident, type IncidentEntry, type IncidentCounts } from '@pulse/types'
 import { useData, useUser, request, invalidate } from '../lib/api'
+import { downloadFile } from '../lib/download'
 import { useI18n } from '../lib/i18n'
 import { Heading, Empty, Loading, Failure, Modal, PageTabs } from '../components/common'
 import { Level, messages } from '../components/monitor-status'
@@ -26,6 +37,54 @@ function IncidentState({ item }: { item: Incident }) {
       <s.icon size={15} />
       {s[lang]}
     </span>
+  )
+}
+function IncidentReportDownload({ id }: { id: string }) {
+  const { t, lang } = useI18n()
+  const download = useMutation({
+    async mutationFn() {
+      const report = await request<{ markdown: string; truncated: Record<string, boolean> }>(
+        '/incidents/' + id + '/report?lang=' + lang,
+      )
+      downloadFile(
+        new Blob([report.markdown], { type: 'text/markdown;charset=utf-8' }),
+        'pulse-incident-' + id + '.md',
+      )
+      return Object.values(report.truncated).some(Boolean)
+    },
+  })
+  return (
+    <div className="grid gap-2">
+      <div className="row flex-wrap">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={download.isPending}
+          onClick={() => download.mutate()}
+        >
+          {download.isPending ? <LoaderCircle className="animate-spin" /> : <Download />}
+          {t('下载复盘报告', 'Download report')}
+        </Button>
+        <span className="subtle">
+          {t(
+            'Markdown · 含内部备注，分享前请检查',
+            'Markdown · Includes internal notes. Review before sharing.',
+          )}
+        </span>
+      </div>
+      {download.isSuccess && (
+        <span className="subtle" role="status">
+          {download.data
+            ? t(
+                '已开始下载。部分记录已截断，详见报告。',
+                'Download started. Truncated sections are marked in the report.',
+              )
+            : t('已开始下载报告。', 'Report download started.')}
+        </span>
+      )}
+      <Failure error={download.error} />
+    </div>
   )
 }
 function IncidentDetail({ id, onClose }: { id: string; onClose: () => void }) {
@@ -70,6 +129,7 @@ function IncidentDetail({ id, onClose }: { id: string; onClose: () => void }) {
               {time(i.startedAt)} · {duration((i.endedAt ?? Date.now()) - i.startedAt)}
             </p>
           </div>
+          <IncidentReportDownload id={i.id} />
           {i.status !== 'resolved' && user.role !== 'viewer' && (
             <div className="row flex-wrap">
               {i.status === 'open' && (

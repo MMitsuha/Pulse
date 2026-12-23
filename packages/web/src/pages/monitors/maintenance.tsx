@@ -1,7 +1,14 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { CalendarClock } from 'lucide-react'
-import { maintenanceAt, type Monitor, type MonitorBatch } from '@pulse/types'
+import {
+  maintenanceAt,
+  maintenanceLimit,
+  maintenanceSeries,
+  type MaintenanceRepeat,
+  type Monitor,
+  type MonitorBatch,
+} from '@pulse/types'
 import { Failure, Field, FormActions, Modal } from '../../components/common'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -53,15 +60,31 @@ function MaintenanceDialog({
   const [duration, setDuration] = useState(1800)
   const [start, setStart] = useState(() => localDate(Date.now() + 3600000))
   const [end, setEnd] = useState(() => localDate(Date.now() + 7200000))
+  const [frequency, setFrequency] = useState<MaintenanceRepeat['frequency'] | ''>('')
+  const [count, setCount] = useState(4)
   const now = Date.now()
   const startsAt = Date.parse(start),
     endsAt = Date.parse(end)
   const active = monitors.filter((m) => maintenanceAt(m.windows, now))
   const targets = mode === 'end' ? active : monitors
+  const repeat =
+    mode === 'schedule' && frequency
+      ? { frequency, count, offsetMin: -new Date(startsAt).getTimezoneOffset() }
+      : undefined
+  const series =
+    repeat &&
+    Number.isInteger(count) &&
+    count >= 2 &&
+    count <= maintenanceLimit &&
+    startsAt > now &&
+    endsAt > startsAt
+      ? maintenanceSeries({ title, startsAt, endsAt }, repeat)
+      : []
   const valid =
     mode === 'end'
       ? !!active.length
-      : !!title.trim() && (mode === 'now' || (startsAt > now && endsAt > startsAt))
+      : !!title.trim() &&
+        (mode === 'now' || (startsAt > now && endsAt > startsAt && (!repeat || !!series.length)))
   const save = useMutation({
     mutationFn: (command: MonitorBatch) =>
       request<{ affected: number }>('/monitors/bulk', 'POST', command),
@@ -93,6 +116,7 @@ function MaintenanceDialog({
               : {
                   ids,
                   action: 'maintenance',
+                  repeat,
                   window:
                     mode === 'now' ? { title, durationSec: duration } : { title, startsAt, endsAt },
                 },
@@ -197,6 +221,49 @@ function MaintenanceDialog({
                           : t('结束时间必须晚于开始时间。', 'End must be after start.')}
                       </p>
                     )}
+                  <div className="grid-fields">
+                    <Field label={t('重复频率', 'Repeat')}>
+                      <select
+                        className="control"
+                        value={frequency}
+                        onChange={(e) => setFrequency(e.target.value as typeof frequency)}
+                      >
+                        <option value="">{t('不重复', 'Once')}</option>
+                        <option value="weekly">{t('每周', 'Weekly')}</option>
+                        <option value="monthly">{t('每月', 'Monthly')}</option>
+                      </select>
+                    </Field>
+                    {frequency && (
+                      <Field label={t('总次数（含首次）', 'Occurrences including first')}>
+                        <Input
+                          type="number"
+                          required
+                          min={2}
+                          max={maintenanceLimit}
+                          value={count || ''}
+                          onChange={(e) => setCount(Number(e.target.value))}
+                        />
+                      </Field>
+                    )}
+                  </div>
+                  {!!series.length && (
+                    <div className="stack gap-1 rounded-lg bg-muted p-3 text-[13px]">
+                      <strong>{t('共 ' + count + ' 次维护', count + ' maintenance windows')}</strong>
+                      <p className="subtle">
+                        {t(
+                          '沿用首次维护的 UTC 偏移量，月末缺少对应日期时取当月最后一天。',
+                          'Uses the first UTC offset. Shorter months use their last day.',
+                        )}
+                      </p>
+                      <ol className="max-h-28 overflow-auto">
+                        {series.map((w) => (
+                          <li key={w.startsAt}>
+                            {time(w.startsAt)} – {time(w.endsAt)}
+                          </li>
+                        ))}
+                      </ol>
+                    </div>
+                  )}
                 </>
               )}
             </>

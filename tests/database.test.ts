@@ -67,7 +67,9 @@ describe('database contracts', () => {
           'results_by_failure',
         ])
           await q.run('DROP INDEX ' + index)
-        await q.run('DELETE FROM schema_migrations WHERE version=7')
+        await q.run('DROP TABLE monitor_probes')
+        await q.run('DROP TABLE monitor_templates')
+        await q.run('DELETE FROM schema_migrations WHERE version>=7')
         await q.run(
           "INSERT INTO monitors(id,name,provider,definition,config,authorized_by,authorized_at,created_at,status,changed_at,due_at) VALUES('m','API','http','{}','{}','owner',1,1,'DOWN',2,3)",
         )
@@ -81,7 +83,7 @@ describe('database contracts', () => {
       await migrate(db)
       await migrate(db)
       expect(await db.one('SELECT MAX(version) AS version FROM schema_migrations')).toEqual({
-        version: 7,
+        version: 8,
       })
       expect(await db.one('SELECT * FROM incident_history')).toEqual({
         id: 'h',

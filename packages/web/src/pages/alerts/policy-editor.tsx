@@ -51,6 +51,7 @@ export function PolicyEditor({
         name: f.get('name'),
         channelIds: selected,
         templateId: templateId || null,
+        language: f.get('language'),
         recovery,
         repeatSec: Number(f.get('repeatSec')),
         cooldownSec: Number(f.get('cooldownSec')),
@@ -116,22 +117,39 @@ export function PolicyEditor({
               value={selected}
               set={setSelected}
             />
-            <Field label={t('消息模板', 'Message template')}>
-              <select
-                name="templateId"
-                value={templateId}
-                onChange={(e) => setTemplateId(e.currentTarget.value)}
-                disabled={!templates.data}
-                className="control"
+            <div className="grid-fields">
+              <Field label={t('消息模板', 'Message template')}>
+                <select
+                  name="templateId"
+                  value={templateId}
+                  onChange={(e) => setTemplateId(e.currentTarget.value)}
+                  disabled={!templates.data}
+                  className="control"
+                >
+                  <option value="">{t('内置模板', 'Built-in template')}</option>
+                  {templates.data?.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              <Field
+                label={t('通知语言', 'Notification language')}
+                hint={
+                  templateId &&
+                  t(
+                    '仅在回退到内置模板时生效。',
+                    'Only applies if the built-in template is used as a fallback.',
+                  )
+                }
               >
-                <option value="">{t('内置模板', 'Built-in template')}</option>
-                {templates.data?.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
+                <select name="language" defaultValue={item?.language ?? 'en'} className="control">
+                  <option value="en">English</option>
+                  <option value="zh">中文</option>
+                </select>
+              </Field>
+            </div>
             <CheckBox checked={recovery} onChange={setRecovery}>
               {t(
                 '向已通知的渠道发送恢复消息和故障时长',

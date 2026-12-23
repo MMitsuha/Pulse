@@ -64,13 +64,22 @@ export function State({
   const { lang, t } = useI18n()
   const checking = status === 'PENDING' && failures > 0 && threshold
   const { icon: Icon, bg, color, ...info } = statusInfo[status]
-  return (
+  const badge = (
     <span
       className="inline-flex w-fit shrink-0 items-center gap-1.5 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap"
       style={{ color, background: bg }}
     >
       <Icon size={13} />
       {checking ? t('待确认', 'Confirming') + ' ' + failures + '/' + threshold : info[lang]}
+    </span>
+  )
+  if (!threshold || !failures || (status !== 'UP' && status !== 'DEGRADED')) return badge
+  return (
+    <span className="inline-flex shrink-0 flex-col items-start gap-1">
+      {badge}
+      <span className="text-xs whitespace-nowrap text-[var(--warn)]">
+        {t('失败 ', 'Failed ') + failures + '/' + threshold}
+      </span>
     </span>
   )
 }
@@ -98,12 +107,12 @@ export function Strip({ recent }: { recent: Monitor['recent'] }) {
   const summary = recent.length
     ? t(
         '最近 ' + recent.length + ' 次检测，失败 ' + failed + ' 次',
-        failed + ' failed in the last ' + recent.length + ' checks',
+        failed + ' failed in the last ' + recent.length + (recent.length === 1 ? ' check' : ' checks'),
       )
     : t('尚无采样', 'No samples')
   return (
     <div
-      className="flex h-[22px] min-w-[115px] flex-1 gap-[2px]"
+      className="flex h-[22px] min-w-[115px] shrink-0 gap-[2px]"
       role="img"
       aria-label={summary}
       title={summary}

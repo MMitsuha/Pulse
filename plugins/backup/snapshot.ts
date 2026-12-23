@@ -10,6 +10,7 @@ import {
 import {
   channelSchema,
   monitorSchema,
+  monitorPresetSchema,
   policySchema,
   ruleSchema,
   statusPageSchema,
@@ -19,6 +20,7 @@ import {
   type TemplateVars,
 } from '@pulse/types'
 import { publicLogo, render, openChannel, validateChannelNetwork } from '@pulse/server'
+import { dependencyError } from '../monitors/dependencies'
 
 const id = z.string().uuid()
 const plugin = z.strictObject({
@@ -27,6 +29,7 @@ const plugin = z.strictObject({
   config: z.record(z.string(), z.unknown()),
 })
 const snapshot = z.strictObject({
+  monitorTemplates: z.array(monitorPresetSchema.extend({ id })).default([]),
   monitors: z.array(
     monitorSchema.omit({ authorized: true, clearSecrets: true }).extend({ id }).strict(),
   ),
@@ -79,6 +82,7 @@ export async function readSnapshot(db: Database, vault: Vault) {
     const monitors = await read<Defined & WithConfig & { provider: string }>(
       'SELECT id,name,provider,config,definition FROM monitors',
     )
+    const monitorTemplates = await read<Defined>('SELECT id,name,definition FROM monitor_templates')
     const channels = await read<Named & WithConfig & { provider: string; enabled: number }>(
       'SELECT id,name,provider,config,enabled FROM notification_channels',
     )
@@ -101,6 +105,11 @@ export async function readSnapshot(db: Database, vault: Vault) {
     }>('SELECT id,slug,title,published,definition FROM status_pages')
     try {
       return {
+        monitorTemplates: monitorTemplates.map(({ id, name, definition }) => ({
+          ...JSON.parse(definition),
+          id,
+          name,
+        })),
         monitors: monitors.map(({ id, name, provider, definition, config }) => ({
           ...JSON.parse(definition),
           id,
@@ -177,10 +186,14 @@ function checkReferences(data: Snapshot) {
     policies = ids(data.policies)
   ids(data.rules)
   ids(data.plugins)
+  ids(data.monitorTemplates)
+  if (new Set(data.monitorTemplates.map((t) => t.name)).size !== data.monitorTemplates.length)
+    throw new Problem(400, 'invalid_backup')
   ids(data.pages)
   if (new Set(data.pages.map((p) => p.slug)).size !== data.pages.length)
     throw new Problem(400, 'invalid_backup')
   const invalid = new Problem(400, 'backup_reference_invalid')
+  if (dependencyError(new Map(data.monitors.map((m) => [m.id, m.dependsOn ?? []])))) throw invalid
   for (const p of data.policies) {
     const targets = [...p.channelIds, ...p.escalations.flatMap((step) => step.channelIds)]
     if (

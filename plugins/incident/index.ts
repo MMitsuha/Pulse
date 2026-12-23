@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { counts } from './query'
+import { incidentReport } from './report'
 import { definePlugin, Problem, requireValue, worker } from '@pulse/sdk'
 import { incidentNoteSchema, type MonitorEvent } from '@pulse/types'
 import { applyEvent, load, list, note, schedule } from './store'
@@ -42,6 +43,9 @@ export const incidentPlugin = definePlugin({
     bus.on('results', wake)
     api.route(ctx, 'GET', '/incidents', 'read', ({ query }) => list(db, query))
     api.route(ctx, 'GET', '/incidents/counts', 'read', ({ query }) => counts(db, query))
+    api.route(ctx, 'GET', '/incidents/:id/report', 'read', ({ params, query }) =>
+      incidentReport(db, params.id, query),
+    )
     api.route(ctx, 'POST', '/incidents/:id/notes', 'incidents:write', async ({ params, user, body }) => {
       const { text } = incidentNoteSchema.parse(body)
       const entry = {

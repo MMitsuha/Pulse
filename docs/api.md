@@ -64,6 +64,18 @@ Token 的权限是所属用户角色与勾选范围的交集。可选范围有 `
 
 管理员读取时只会看到三个开关与 `hasProxy`、`hasCa` 标记，其他角色和令牌不会得到网络设置。详见[渠道高级设置](channels.md#高级设置)。
 
+## 排障和报表接口
+
+| 接口                                                                           | 行为                                                                                     |
+| ------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| GET /certificates                                                              | [证书预警分级与最近一次有效观测](certificates.md)                                        |
+| GET /reports/monthly、GET /percentiles                                         | [月报、SLA 目标与响应时间分位数](reports.md)                                             |
+| GET /incidents/:id/report?lang=zh                                              | [故障 Markdown 复盘报告](incident-reports.md)，包含内部备注                              |
+| GET /monitor-templates、POST /monitor-templates、DELETE /monitor-templates/:id | 需要 monitors:write。新建传入 name 和 monitorId，返回模板 ID。读取的是可复用的非敏感设置 |
+| GET /monitors/:id/probes、POST /monitors/:id/probes、DELETE /probes/:id        | [地域探针](probes.md)，管理员注册和移除，有 read 权限可查看                              |
+
+创建或更新监控可传入 [`dependsOn`](dependencies.md) 指定最多 20 项直接上游。更新时省略会保留原依赖，传空数组会清除。通知策略的 `language` 可选 `zh` 或 `en`，见[通知说明](channels.md)。
+
 ## 批量维护
 
 `POST /api/monitors/bulk` 需要 `monitors:write`，每次接受 1 至 300 个监控 ID。一次请求用同一事务、同一时间基准，重复 ID 仅处理一次。返回 `{"affected":2}` 表示两个监控发生变更。该操作不修改探测目标或凭据。
@@ -79,9 +91,10 @@ Token 的权限是所属用户角色与勾选范围的交集。可选范围有 `
 ```
 
 - `durationSec` 是 60 至 604800 的整数。预约维护时改为同时传入 `startsAt`、`endsAt`，使用 Unix 毫秒。维护包含开始时刻，排除结束时刻。相同标题和起止时间的时段不会重复添加。
+- 预约时可在与 `window` 平级的位置传 `"repeat":{"frequency":"monthly","count":6,"offsetMin":480}`。支持 `weekly` 和 `monthly`，总次数为 2 至 50，固定 UTC 偏移量为 −720 至 840 分钟。整批在同一事务内生成，超出时段上限时整批回滚，`affected` 仍按监控数量计算。立即维护不支持重复。
 - 提前结束时传 `action: "end-maintenance"` 和 `ids`，省略 `window`。尚未开始的计划和手动暂停状态均保留。
 - 不存在的监控返回 404，过期时段返回 400，超过每个监控 50 个时段的上限返回 409。出现这些错误时整批回滚。
-- `PUT /api/monitors/:id` 可传入编辑前的完整时段数组 `expectedWindows`。服务端会保留他人并发更新且本次未修改的时段列表，冲突时返回 409 和 `maintenance_conflict`。未提供此字段的旧客户端仍使用完整替换语义。
+- `PUT /api/monitors/:id` 可传入编辑前的完整时段数组 `expectedWindows`。服务端会保留他人并发更新且本次未修改的时段列表，冲突时返回 409 和 `maintenance_conflict`。显式传入 `expectedWindows: []` 表示编辑前没有计划。省略 `expectedWindows` 时，服务端用提交的 `windows` 完整替换原计划，此时省略 `windows` 或传入空数组都会清空计划。
 
 ## 历史筛选与翻页
 

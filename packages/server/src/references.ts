@@ -1,5 +1,5 @@
 import { Problem, type Query } from '@pulse/sdk'
-import type { AlertRule, StatusPageInput } from '@pulse/types'
+import type { AlertRule, MonitorSettings, StatusPageInput } from '@pulse/types'
 
 /** A shortened maintenance window invalidates deadlines derived from the old
  * calendar. Keep the original retry/group delay. Dispatch still checks every policy. */
@@ -23,6 +23,12 @@ export async function recheckWindows(q: Query, ids: string[], now: number) {
  * the deletion transaction on either driver, including when a UI plugin is off. */
 export async function detachMonitors(q: Query, ids: string[]) {
   const deleted = new Set(ids)
+  const monitors = await q.all<{ id: string; definition: string }>('SELECT id,definition FROM monitors')
+  for (const row of monitors) {
+    if (deleted.has(row.id)) continue
+    const { dependsOn } = JSON.parse(row.definition) as MonitorSettings
+    if (dependsOn?.some((id) => deleted.has(id))) throw new Problem(409, 'monitor_in_dependency')
+  }
   const rules = await q.all<{ definition: string }>('SELECT definition FROM alert_rules')
   for (const row of rules) {
     const { monitorIds } = JSON.parse(row.definition) as AlertRule

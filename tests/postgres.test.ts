@@ -38,6 +38,16 @@ it.runIf(process.env.PULSE_TEST_POSTGRES)(
         const [issue] = await a.issues()
         expect(issue.status).toBe('resolved')
         const { api } = a.f
+        const template = await api('/monitor-templates', 'POST', { monitorId, name: 'Postgres preset' })
+        expect(await api('/monitor-templates')).toMatchObject([{ id: template.id, provider: 'http' }])
+        const { token } = await api('/monitors/' + monitorId + '/probes', 'POST', { region: 'East' })
+        const { lease } = await api('/probe/claim', 'POST', { token, provider: 'http' })
+        await api('/probe/report', 'POST', { token, lease, ok: true, latencyMs: 12 })
+        expect(await api('/monitors/' + monitorId + '/probes')).toMatchObject([
+          { region: 'East', status: 'UP' },
+        ])
+        expect(await api('/incidents/' + issue.id + '/report?lang=en')).toHaveProperty('markdown')
+        expect(await api('/certificates')).toMatchObject({ certificates: [] })
         expect(await api('/incidents?status=resolved&q=PRIVATE-&monitorId=' + monitorId)).toMatchObject([
           { id: issue.id },
         ])

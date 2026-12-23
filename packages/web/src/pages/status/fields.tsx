@@ -11,9 +11,11 @@ import {
 import { Failure, Field, IconButton, Loading } from '../../components/common'
 import { Input } from '../../components/ui/input'
 import { Button } from '../../components/ui/button'
-import { useData } from '../../lib/api'
+import { canKeepData, useData } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { localDate } from '../../lib/utils'
+import { ServiceActions } from './service-actions'
+import { serviceAdditions } from './service-additions'
 import { createServiceLabels } from './service-labels'
 
 type Services = StatusPageInput['services']
@@ -28,14 +30,19 @@ export function ServiceFields({
   const { t } = useI18n()
   const groups = useId()
   const [labels] = useState(createServiceLabels)
-  const { data: monitors, error, refetch } = useData<Monitor[]>('/monitors')
-  const selected = new Set(services.map((s) => s.monitorId))
+  const [savedIds] = useState(() => new Set(services.map((s) => s.monitorId)))
+  const { data, error, refetch } = useData<Monitor[]>('/monitors')
+  const monitors = canKeepData(error) ? data : undefined
+  const ungrouped = t('未分组', 'Ungrouped')
+  const additions = serviceAdditions(services, monitors ?? [], labels, ungrouped)
+  const added = services.filter((s) => s.monitorId && !savedIds.has(s.monitorId)).length
+  const incomplete = services.filter((s) => s.monitorId && (!s.name.trim() || !s.group.trim())).length
   function update(i: number, next: Services[number]) {
     onChange(services.map((s, j) => (i === j ? next : s)))
   }
   function selectMonitor(i: number, monitorId: string) {
     const monitor = monitors?.find((m) => m.id === monitorId)
-    update(i, labels.select(services[i], monitor, t('未分组', 'Ungrouped')))
+    update(i, labels.select(services[i], monitor, ungrouped))
   }
   function move(i: number, by: number) {
     const list = services.slice()
@@ -48,13 +55,16 @@ export function ServiceFields({
         <h3 className="row font-medium">
           <Layers size={16} />
           {t('公开服务', 'Public services')}
+          <span className="text-xs font-normal text-muted-foreground tabular-nums">
+            {services.length} / {statusServiceLimit}
+          </span>
         </h3>
         {monitors?.length ? (
           <Button
             type="button"
             size="sm"
             variant="outline"
-            disabled={services.length >= statusServiceLimit || monitors.every((m) => selected.has(m.id))}
+            disabled={additions.blocked}
             onClick={() => onChange([...services, { monitorId: '', name: '', group: '' }])}
           >
             <Plus />
@@ -71,15 +81,30 @@ export function ServiceFields({
         </div>
       ) : !monitors ? (
         <Loading />
+      ) : monitors.length ? (
+        <ServiceActions additions={additions} onChange={onChange} />
       ) : (
-        !monitors.length && (
-          <p className="subtle rounded-md bg-muted p-3">
-            {t(
-              '还没有监控。你可以先保存页面，创建监控后再添加服务。',
-              'No monitors yet. Save this page and add services after you create a monitor.',
-            )}
-          </p>
-        )
+        <p className="subtle rounded-md bg-muted p-3">
+          {t(
+            '还没有监控。你可以先保存页面，创建监控后再添加服务。',
+            'No monitors yet. Save this page and add services after you create a monitor.',
+          )}
+        </p>
+      )}
+      {(added > 0 || incomplete > 0) && (
+        <p className="text-xs leading-5 text-muted-foreground" aria-live="polite">
+          {added > 0 && t(`本次新增 ${added} 项。 `, `${added} new. `)}
+          {incomplete > 0 ? (
+            <span className="text-[var(--warn)]">
+              {t(
+                `还有 ${incomplete} 项需要补全公开服务名或分组。`,
+                `Complete the public name or group for ${incomplete} ${incomplete === 1 ? 'service' : 'services'}.`,
+              )}
+            </span>
+          ) : (
+            t('保存前请检查公开服务名和分组。', 'Review public names and groups before saving.')
+          )}
+        </p>
       )}
       <datalist id={groups}>
         {[...new Set(services.map((s) => s.group.trim()).filter(Boolean))].map((group) => (
@@ -108,7 +133,7 @@ export function ServiceFields({
                     <option
                       key={m.id}
                       value={m.id}
-                      disabled={m.id !== service.monitorId && selected.has(m.id)}
+                      disabled={m.id !== service.monitorId && additions.selected.has(m.id)}
                     >
                       {m.name}
                     </option>

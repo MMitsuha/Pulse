@@ -61,11 +61,22 @@ Choose from **Telegram, Discord, SMTP email, webhooks, Bark, ntfy, Gotify, Feish
 | <img src="docs/images/checks-mobile.png" width="210" alt="Filter and export failed checks"> | <img src="docs/images/timeline-mobile.png" width="210" alt="Incident timeline with internal notes"> | <img src="docs/images/maintenance-mobile.png" width="210" alt="Schedule a maintenance window for multiple services"> | <img src="docs/images/public-mobile.png" width="210" alt="Customer-facing status page"> |
 
 - **Monitor services.** Check HTTP status codes, keywords, and JSON fields. Test TCP, DNS, TLS certificate expiry, and WebSocket connections. Receive heartbeats from scheduled jobs.
+- **Find affected services.** Select a status on the overview or choose **Needs attention** in Monitors to see down and degraded services alongside checks failing below the incident threshold. Narrow the list by monitor type, group, or tag.
 - **Investigate failures.** Filter by time, outcome, or retries, then export up to 2,000 matching checks to CSV. Keep handoff notes and follow-ups in the incident timeline.
 - **Plan maintenance.** Start now, schedule a window across several services, or end it early. Pulse suspends checks and automatic alerts during maintenance. Manually paused services stay paused.
 - **Publish updates.** Create separate pages for different audiences with 30 days of uptime history, incidents, and maintenance notices. Internal targets, credentials, and incident notes stay private.
 
 <sub>Screenshots come from an isolated test instance. The 24-hour overview uses local HTTP probes on an accelerated clock.</sub>
+
+### On-call tools and reporting
+
+- Review [TLS certificates](docs/certificates.md) by 7, 14, and 30-day expiry bands. Compare results from [regional probes](docs/probes.md) without changing the primary monitor’s alerts.
+- Open [SLA reports](docs/reports.md) to review monthly uptime, incident duration, and remaining time budgets, or export CSV. View P95 and P99 latency in Overview and monitor details.
+- Duplicate a monitor or save common settings as a [monitor template](docs/monitors.md). Schedule weekly or monthly maintenance. Add a group or all available monitors to a status page.
+- Configure [upstream dependencies](docs/dependencies.md) to defer downstream alerts. Choose Chinese or English per policy and preview six notification scenarios. Review internal notes before sharing a downloaded [incident report](docs/incident-reports.md).
+
+> [!IMPORTANT]
+> This release migrates the database to schema version 8. Back up your database and instance master key before upgrading. Configuration exports exclude historical data, probe registrations, and probe tokens.
 
 ## Documentation
 

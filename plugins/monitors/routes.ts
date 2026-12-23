@@ -1,7 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
-import { changeMaintenance } from './maintenance'
-import { monitorSchema, monitorBatchSchema, type Maintenance, type MonitorSaved } from '@pulse/types'
+import { changeMaintenance, syncMaintenance } from './maintenance'
+import { certificateRoutes } from './certificates'
+import { monitorTemplateRoutes } from './templates'
+import { probeRoutes } from './probes'
+import { lockDependencies, validateDependencies } from './dependencies'
+import {
+  monitorSchema,
+  monitorBatchSchema,
+  maintenanceSeries,
+  type Maintenance,
+  type MonitorSaved,
+} from '@pulse/types'
 import {
   mergeSecrets,
   guardDestination,
@@ -24,12 +34,24 @@ import {
 import { maintenanceAt, nextDue } from './state'
 import { controlState } from './jobs'
 
-const saveSchema = monitorSchema.extend({ expectedWindows: monitorSchema.shape.windows.optional() })
-function windowKey(windows: Maintenance[]) {
-  return JSON.stringify(windows.map(({ startsAt, endsAt, title }) => [startsAt, endsAt, title]).sort())
+// Only an explicit snapshot opts into conflict detection. An omitted snapshot
+// must not inherit the empty array default used for the submitted calendar.
+const saveSchema = monitorSchema.extend({
+  expectedWindows: monitorSchema.shape.windows.unwrap().optional(),
+})
+function windowKey(windows: Maintenance[], after = 0) {
+  return JSON.stringify(
+    windows
+      .filter((w) => w.endsAt > after)
+      .map(({ startsAt, endsAt, title }) => [startsAt, endsAt, title])
+      .sort(),
+  )
 }
 
 export function monitorRoutes(ctx: Context) {
+  certificateRoutes(ctx)
+  monitorTemplateRoutes(ctx)
+  probeRoutes(ctx)
   const { api, db, bus, providers, vault, journal, auth } = ctx
   const rowLock = db.dialect === 'postgres' ? ' FOR UPDATE' : ''
   const getRow = async (q: Query, id: string) =>
@@ -57,10 +79,12 @@ export function monitorRoutes(ctx: Context) {
     const id = existingId ?? randomUUID()
     const pushKey = plugin.push && !existingId ? secret() : undefined
     const resetJob = await db.tx(async (q) => {
+      await validateDependencies(q, id, definition.dependsOn ?? [], db.dialect)
       const now = Date.now()
       const prev = existingId ? await getRow(q, existingId) : undefined
       if (prev && prev.provider !== provider) throw new Problem(409, 'provider_immutable')
       const previous = prev ? settings(prev) : undefined
+      if (!definition.dependsOn && previous?.dependsOn) definition.dependsOn = previous.dependsOn
       const accessChanged =
         definition.allowPrivate !== (previous?.allowPrivate ?? false) ||
         definition.allowReserved !== (previous?.allowReserved ?? false)
@@ -106,7 +130,15 @@ export function monitorRoutes(ctx: Context) {
       const changedProbe = accessChanged || JSON.stringify(existing) !== JSON.stringify(normalized)
       if (priorAccess && changedProbe && !auth.allowed(user, 'admin'))
         throw new Problem(403, 'private_access_admin')
-      const changedWindow = !prev || currentKey !== windowKey(windows)
+      let reschedule = false
+      if (prev && currentKey !== windowKey(windows)) {
+        // Account for elapsed windows before removing them. Cleaning up already
+        // processed history should leave active leases and alert timers alone.
+        const crossed = await syncMaintenance(q, journal, prev, currentWindows, now)
+        reschedule = crossed || windowKey(currentWindows, now) !== windowKey(windows, now)
+        await replaceWindows(q, id, windows)
+        if (reschedule) await ctx.references.recheckWindows(q, [id], now)
+      }
       const control = controlState(!!prev?.paused, maintenance)
       const reset = !prev || changedProbe || prev.status === 'MAINTENANCE' || !!maintenance
       const status = reset ? control : prev.status
@@ -116,7 +148,7 @@ export function monitorRoutes(ctx: Context) {
       if (prev && previous) {
         const old = previous
         const scheduleChanged =
-          changedWindow ||
+          reschedule ||
           old.intervalSec !== definition.intervalSec ||
           old.timeoutMs !== definition.timeoutMs ||
           old.retries !== definition.retries ||
@@ -124,6 +156,7 @@ export function monitorRoutes(ctx: Context) {
           old.failureThreshold !== definition.failureThreshold
         if (
           old.policyId !== definition.policyId ||
+          JSON.stringify(old.dependsOn ?? []) !== JSON.stringify(definition.dependsOn ?? []) ||
           old.severity !== definition.severity ||
           JSON.stringify(old.tags) !== JSON.stringify(definition.tags)
         ) {
@@ -157,7 +190,7 @@ export function monitorRoutes(ctx: Context) {
             encrypted,
             reset ? 0 : prev.failures,
             status,
-            reset || changedWindow ? due : Math.min(due, prev.due_at),
+            reset || reschedule ? due : Math.min(due, prev.due_at),
             status === prev.status && !changedProbe ? prev.changed_at : now,
             reset ? null : prev.message,
             reset ? null : prev.latency_ms,
@@ -165,12 +198,17 @@ export function monitorRoutes(ctx: Context) {
             id,
           ],
         )
-        if (changedProbe)
+        if (changedProbe) {
+          await q.run(
+            'UPDATE monitor_probes SET disabled=1,lease_id=NULL,lease_until=NULL WHERE monitor_id=?',
+            [id],
+          )
           await q.run('UPDATE monitors SET authorized_by=?,authorized_at=? WHERE id=?', [
             user.id,
             now,
             id,
           ])
+        }
       } else {
         await q.run(
           `INSERT INTO monitors(id,name,provider,definition,config,authorized_by,authorized_at,created_at,status,changed_at,due_at,heartbeat_hash)
@@ -190,10 +228,7 @@ export function monitorRoutes(ctx: Context) {
             pushKey ? digest(pushKey) : null,
           ],
         )
-      }
-      if (changedWindow) {
         await replaceWindows(q, id, windows)
-        if (prev) await ctx.references.recheckWindows(q, [id], now)
       }
       if (!prev || status !== prev.status)
         await journal.append(q, {
@@ -249,11 +284,20 @@ export function monitorRoutes(ctx: Context) {
     await db.tx(async (q) => {
       const now = Date.now()
       const entry = command.action === 'maintenance' ? command.window : null
-      const calendar =
-        entry && 'durationSec' in entry
-          ? { title: entry.title, startsAt: now, endsAt: now + entry.durationSec * 1000 }
-          : entry
-      if (command.action === 'delete') await ctx.references.detachMonitors(q, ids)
+      let calendar: Maintenance[] | null = null
+      if (command.action === 'maintenance' && entry) {
+        if ('durationSec' in entry) {
+          if (command.repeat) throw new Problem(400, 'invalid_window')
+          calendar = [{ title: entry.title, startsAt: now, endsAt: now + entry.durationSec * 1000 }]
+        } else {
+          calendar = maintenanceSeries(entry, command.repeat)
+          if (!calendar.length) throw new Problem(400, 'invalid_window')
+        }
+      }
+      if (command.action === 'delete') {
+        await lockDependencies(q, db.dialect)
+        await ctx.references.detachMonitors(q, ids)
+      }
       for (const id of ids) {
         const row = await getRow(q, id)
         if (command.action === 'delete') {

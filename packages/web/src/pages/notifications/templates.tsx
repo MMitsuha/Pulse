@@ -1,13 +1,84 @@
 import { useRef, useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { Eye, FileText, Plus, Pencil, Trash2 } from 'lucide-react'
-import { templateVariables, type NotificationTemplate as Template, type Monitor } from '@pulse/types'
+import {
+  notificationScenarios,
+  templateVariables,
+  type NotificationTemplate as Template,
+  type Monitor,
+} from '@pulse/types'
 import { canKeepData, useData, request, useUser, invalidate } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { Field, Modal, Failure, Empty, FormActions, IconButton, Loading } from '../../components/common'
 import { DeleteItem } from '../../components/confirm'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
+
+type Preview = Pick<Template, 'title' | 'body'>
+
+function ScenarioOptions() {
+  const { t } = useI18n()
+  const labels = {
+    down: t('故障首报', 'Service down'),
+    degraded: t('服务降级', 'Service degraded'),
+    reminder: t('持续提醒', 'Reminder'),
+    escalation: t('升级告警', 'Escalation'),
+    recovery: t('自动恢复', 'Recovery'),
+    resolved: t('手动解决', 'Manual resolution'),
+  }
+  return notificationScenarios.map((key) => (
+    <option key={key} value={key}>
+      {labels[key]}
+    </option>
+  ))
+}
+
+function MessagePreview({ title, body }: Preview) {
+  return (
+    <section
+      aria-live="polite"
+      className="min-w-0 rounded-md border bg-muted p-4 text-[13px] leading-6 break-words"
+    >
+      <strong className="text-sm">{title}</strong>
+      <p className="mt-2 whitespace-pre-wrap">{body}</p>
+    </section>
+  )
+}
+
+function BuiltInPreview({ close }: { close: () => void }) {
+  const { t } = useI18n()
+  const [scenario, setScenario] = useState('down')
+  const [language, setLanguage] = useState('en')
+  const { data, error } = useQuery({
+    queryKey: ['/templates/preview', scenario, language],
+    queryFn: () =>
+      request<Preview>('/templates/preview', 'POST', { template: null, scenario, language }),
+  })
+  return (
+    <Modal wide title={t('预览内置模板', 'Preview built-in template')} onClose={close}>
+      <div className="grid-fields">
+        <Field label={t('通知场景', 'Scenario')}>
+          <select className="control" value={scenario} onChange={(e) => setScenario(e.target.value)}>
+            <ScenarioOptions />
+          </select>
+        </Field>
+        <Field label={t('通知语言', 'Notification language')}>
+          <select className="control" value={language} onChange={(e) => setLanguage(e.target.value)}>
+            <option value="en">English</option>
+            <option value="zh">中文</option>
+          </select>
+        </Field>
+      </div>
+      {error ? <Failure error={error} /> : data ? <MessagePreview {...data} /> : <Loading />}
+      <p className="subtle">
+        {t(
+          '预览使用示例数据，不会发送消息。实际通知语言可在通知策略中设置。',
+          'This preview uses sample data and sends no messages. Set the delivery language in the notification policy.',
+        )}
+      </p>
+    </Modal>
+  )
+}
 
 function TemplateEditor({ item, close }: { item?: Template; close: () => void }) {
   const { t } = useI18n()
@@ -39,8 +110,9 @@ function TemplateEditor({ item, close }: { item?: Template; close: () => void })
             message: m.message ?? '—',
           }
         : {}
-      return request<{ title: string; body: string }>('/templates/preview', 'POST', {
+      return request<Preview>('/templates/preview', 'POST', {
         template: { ...template, name: name || 'Preview' },
+        scenario: notificationScenarios.find((scenario) => scenario === monitor),
         variables,
       })
     },
@@ -134,6 +206,9 @@ function TemplateEditor({ item, close }: { item?: Template; close: () => void })
             }}
           >
             <option value="">{t('预览变量占位符', 'Preview with placeholders')}</option>
+            <optgroup label={t('通知场景示例', 'Sample notifications')}>
+              <ScenarioOptions />
+            </optgroup>
             {monitors?.map((m) => (
               <option key={m.id} value={m.id}>
                 {m.name}
@@ -150,12 +225,7 @@ function TemplateEditor({ item, close }: { item?: Template; close: () => void })
             {t('预览', 'Preview')}
           </Button>
         </div>
-        {preview.data && (
-          <section className="rounded-md border bg-muted p-3 text-[13px] break-words">
-            <strong>{preview.data.title}</strong>
-            <p className="mt-2 whitespace-pre-wrap">{preview.data.body}</p>
-          </section>
-        )}
+        {preview.data && <MessagePreview {...preview.data} />}
         <Failure error={save.error ?? preview.error} />
         <FormActions onClose={close} pending={save.isPending} />
       </form>
@@ -166,6 +236,7 @@ export function Templates() {
   const { t } = useI18n(),
     admin = useUser().role === 'admin'
   const { data, error } = useData<Template[]>('/templates')
+  const [preview, setPreview] = useState(false)
   const [editing, setEditing] = useState<Template | null>(),
     [remove, setRemove] = useState<Template>()
   if (!data || !canKeepData(error)) return error ? <Failure error={error} /> : <Loading />
@@ -179,10 +250,16 @@ export function Templates() {
           )}
         </p>
         {admin && (
-          <Button onClick={() => setEditing(null)}>
-            <Plus />
-            {t('新建模板', 'New template')}
-          </Button>
+          <div className="row flex-wrap">
+            <Button variant="outline" onClick={() => setPreview(true)}>
+              <Eye />
+              {t('预览内置模板', 'Preview built-in template')}
+            </Button>
+            <Button onClick={() => setEditing(null)}>
+              <Plus />
+              {t('新建模板', 'New template')}
+            </Button>
+          </div>
         )}
       </div>
       <Failure error={error} />
@@ -213,6 +290,7 @@ export function Templates() {
           ))}
         </div>
       )}
+      {preview && <BuiltInPreview close={() => setPreview(false)} />}
       {editing !== undefined && (
         <TemplateEditor item={editing ?? undefined} close={() => setEditing(undefined)} />
       )}

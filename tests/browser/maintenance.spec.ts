@@ -3,6 +3,46 @@ import { credentials } from '../helpers/app'
 import { localDate } from '../../packages/web/src/lib/utils'
 import type { Monitor } from '../../packages/types/src'
 
+test('clearing expired windows frees draft capacity and preserves active and future plans', async ({
+  pulse,
+  page,
+}) => {
+  await pulse.setup()
+  await pulse.app.configure('scheduler', { enabled: false })
+  await page.request.post(pulse.base + '/api/login', { data: credentials })
+  const now = Date.now()
+  const active = { title: 'Active', startsAt: now - 60000, endsAt: now + 60000 }
+  const future = { title: 'Next', startsAt: now + 120000, endsAt: now + 180000 }
+  const expired = Array.from({ length: 48 }, (_, i) => ({
+    title: 'Finished ' + i,
+    startsAt: now - 120000,
+    endsAt: now - 90000,
+  }))
+  const { id } = await pulse.api('/monitors', 'POST', {
+    name: 'Database',
+    provider: 'heartbeat',
+    windows: [...expired, active, future],
+  })
+  const read = () => pulse.api<Monitor>('/monitors/' + id)
+  await page.goto(pulse.base + '/monitors/' + id)
+  const edit = page.getByRole('button', { name: '编辑监控' })
+  const dialog = page.getByRole('dialog')
+  const clear = dialog.getByRole('button', { name: /清理已结束时段.*48/ })
+  const add = dialog.getByRole('button', { name: '添加时段' })
+  await edit.click()
+  await expect(add).toBeDisabled()
+  await clear.click()
+  await expect(dialog.getByLabel('维护名称')).toHaveCount(2)
+  await expect(add).toBeEnabled()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  expect((await read()).windows).toHaveLength(50)
+  await edit.click()
+  await clear.click()
+  await dialog.getByRole('button', { name: '保存修改' }).click()
+  await expect(dialog).toHaveCount(0)
+  expect(await read()).toMatchObject({ status: 'MAINTENANCE', windows: [active, future] })
+})
+
 test('bulk maintenance preserves paused services and individual future windows and can end early', async ({
   page,
   pulse,

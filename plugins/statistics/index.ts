@@ -1,4 +1,5 @@
-import { history, ratios } from './window'
+import { dailyRetentionMs, history, ratios } from './window'
+import { monthlyReport, percentiles } from './reports'
 import { z } from 'zod'
 import { definePlugin, type Metrics } from '@pulse/sdk'
 import { states, type Status } from '@pulse/types'
@@ -53,7 +54,7 @@ export const statisticsPlugin = definePlugin({
         }
         await db.run(
           "DELETE FROM metrics WHERE (period='hour' AND bucket<?) OR (period='day' AND bucket<?)",
-          [now - 90 * day, now - 730 * day],
+          [now - 90 * day, now - dailyRetentionMs],
         )
         await db.run('DELETE FROM sessions WHERE expires_at<=?', [now])
       },
@@ -73,5 +74,17 @@ export const statisticsPlugin = definePlugin({
     api.route(ctx, 'GET', '/history/:id', 'read', ({ params, query }) =>
       metrics.history(period(query.get('range')), params.id),
     )
+    api.route(ctx, 'GET', '/reports/monthly', 'read', ({ query }) =>
+      db.tx((q) => monthlyReport(q, query), 'snapshot'),
+    )
+    api.route(ctx, 'GET', '/percentiles', 'read', ({ query }) => {
+      const range = period(query.get('range'))
+      const id = z
+        .string()
+        .uuid()
+        .optional()
+        .parse(query.get('monitorId') ?? undefined)
+      return db.tx((q) => percentiles(q, range, id), 'snapshot')
+    })
   },
 })

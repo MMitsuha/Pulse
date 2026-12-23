@@ -1,83 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
-import type { MonitorService, Query, ScheduledMonitor } from '@pulse/sdk'
-import type { Maintenance, Status } from '@pulse/types'
+import type { MonitorService, ScheduledMonitor } from '@pulse/sdk'
+import type { Status } from '@pulse/types'
 import { getWindows, settings, unlock, type MonitorRow } from './records'
-import { maintenanceAt, nextDue, nextState } from './state'
+import { nextDue, nextState } from './state'
+import { pending, syncMaintenance } from './maintenance'
 
 export function createMonitorService(ctx: Context): MonitorService {
   const { db, vault, bus, journal, metrics, providers } = ctx
   const publish = (id: string) => {
     bus.emit('changed', 'monitors', id)
     bus.emit('results')
-  }
-  async function suspend(q: Query, row: MonitorRow, until: number, now: number) {
-    const changed = await q.run(
-      `UPDATE monitors SET status='MAINTENANCE',failures=0,changed_at=?,due_at=?,
-    lease_until=NULL,lease_id=NULL WHERE id=? AND revision=? AND paused=0`,
-      [row.status === 'MAINTENANCE' ? row.changed_at : now, until, row.id, row.revision],
-    )
-    if (!changed) return
-    if (row.status !== 'MAINTENANCE')
-      await journal.append(q, {
-        monitorId: row.id,
-        at: now,
-        status: 'MAINTENANCE',
-        previous: row.status,
-        message: 'Maintenance window',
-        failures: 0,
-        severity: settings(row).severity,
-      })
-  }
-  async function pending(
-    q: Query,
-    row: MonitorRow,
-    at: number,
-    due: number,
-    message: string | null,
-    failures = 0,
-  ) {
-    const changedAt = row.status === 'PENDING' ? row.changed_at : at
-    await q.run(
-      `UPDATE monitors SET status='PENDING',changed_at=?,due_at=?,message=?,failures=?,
-        lease_until=NULL,lease_id=NULL WHERE id=?`,
-      [changedAt, due, message, failures, row.id],
-    )
-    if (row.status !== 'PENDING')
-      await journal.append(q, {
-        monitorId: row.id,
-        previous: row.status,
-        status: 'PENDING',
-        at,
-        failures,
-        message: message ?? 'Maintenance ended',
-        severity: settings(row).severity,
-      })
-    row.status = 'PENDING'
-    row.changed_at = changedAt
-    row.due_at = due
-    row.failures = failures
-    row.message = message
-  }
-  async function syncMaintenance(q: Query, row: MonitorRow, windows: Maintenance[], now: number) {
-    // A restart, a late check or an expired lease can skip a whole window.
-    // Advance due_at past each merged interval so it cannot be replayed.
-    let changed = false
-    if (row.status === 'MAINTENANCE' && !maintenanceAt(windows, row.due_at)) {
-      await pending(q, row, row.due_at, row.due_at, null)
-      changed = true
-    }
-    for (const w of windows) {
-      if (w.startsAt > now) break
-      if (w.endsAt <= row.due_at) continue
-      const until = maintenanceAt(windows, w.startsAt) ?? w.endsAt
-      await suspend(q, row, until, w.startsAt)
-      changed = true
-      row.status = 'MAINTENANCE'
-      if (until > now) break
-      await pending(q, row, until, until, null)
-    }
-    return changed
   }
   return {
     async claim(limit, now) {
@@ -93,14 +26,14 @@ export function createMonitorService(ctx: Context): MonitorService {
         for (const row of rows) {
           const def = settings(row)
           const windows = (await getWindows(q, row.id)).get(row.id) ?? []
-          if (await syncMaintenance(q, row, windows, now)) changed.add(row.id)
+          if (await syncMaintenance(q, journal, row, windows, now)) changed.add(row.id)
           if (row.status === 'MAINTENANCE') continue
           const config = unlock(row, vault)
           if (!config || !providers.monitors.has(row.provider)) {
             const reason = config ? 'Provider unavailable' : 'Configuration unavailable'
             const due = nextDue(windows, now, now + (config ? 5000 : 60000))
             if (row.status !== 'PENDING' || row.message !== reason) changed.add(row.id)
-            await pending(q, row, now, due, reason, row.failures)
+            await pending(q, journal, row, now, due, reason, row.failures)
             continue
           }
           const leaseId = randomUUID()
@@ -141,13 +74,13 @@ export function createMonitorService(ctx: Context): MonitorService {
         if (!row) return false
         // A window beyond this lease can be added without cancelling the check.
         const windows = (await getWindows(q, row.id)).get(row.id) ?? []
-        if (await syncMaintenance(q, row, windows, at)) return true
+        if (await syncMaintenance(q, journal, row, windows, at)) return true
         const message = result.message.slice(0, 512)
         if (row.heartbeat_hash && row.heartbeat_at === null && result.ok) {
           // A longer interval can put an overdue monitor back in its initial wait.
           // Until the first push there is no successful observation to record.
           const due = nextDue(windows, at, Math.max(at + 1, result.nextCheckAt ?? at + 1000))
-          await pending(q, row, at, due, message)
+          await pending(q, journal, row, at, due, message)
           return true
         }
         const { status, failures } = nextState(
@@ -226,7 +159,7 @@ export function createMonitorService(ctx: Context): MonitorService {
         )
         if (!row) return false
         const windows = (await getWindows(q, row.id)).get(row.id) ?? []
-        if (await syncMaintenance(q, row, windows, now)) return true
+        if (await syncMaintenance(q, journal, row, windows, now)) return true
         await q.run(
           'UPDATE monitors SET lease_id=NULL,lease_until=NULL,due_at=? WHERE id=? AND lease_id=? AND revision=?',
           [nextDue(windows, now, due), job.id, job.leaseId, job.revision],

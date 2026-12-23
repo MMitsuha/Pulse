@@ -15,6 +15,34 @@ export const windowSchema = z
   })
   .refine((w) => w.startsAt < w.endsAt, { message: 'invalid_window', path: ['endsAt'] })
 export type Maintenance = z.infer<typeof windowSchema>
+const repeatSchema = z.strictObject({
+  frequency: z.enum(['weekly', 'monthly']),
+  count: z.number().int().min(2).max(maintenanceLimit),
+  offsetMin: z.number().int().min(-720).max(840),
+})
+export type MaintenanceRepeat = z.infer<typeof repeatSchema>
+
+// Work in the fixed civil-time offset chosen for the first window. Always
+// anchor month-end plans to the original day, even after a short month.
+export function maintenanceSeries(first: Maintenance, repeat?: MaintenanceRepeat): Maintenance[] {
+  if (!repeat) return [first]
+  const offset = repeat.offsetMin * 60000
+  const original = new Date(first.startsAt + offset)
+  const duration = first.endsAt - first.startsAt
+  const result: Maintenance[] = []
+  for (let i = 0; i < repeat.count; i++) {
+    const date = new Date(original)
+    if (repeat.frequency === 'weekly') date.setUTCDate(original.getUTCDate() + i * 7)
+    else {
+      date.setUTCMonth(original.getUTCMonth() + i + 1, 0)
+      date.setUTCDate(Math.min(original.getUTCDate(), date.getUTCDate()))
+    }
+    const startsAt = date.getTime() - offset
+    if (!Number.isFinite(startsAt) || startsAt + duration > 8640000000000000) return []
+    result.push({ title: first.title, startsAt, endsAt: startsAt + duration })
+  }
+  return result
+}
 export function maintenanceAt(windows: Maintenance[], at: number) {
   let end: number | null = null
   for (const w of [...windows].sort((a, b) => a.startsAt - b.startsAt)) {
@@ -29,6 +57,7 @@ export const monitorBatchSchema = z.union([
   z.object({
     ids: batchIds,
     action: z.literal('maintenance'),
+    repeat: repeatSchema.optional(),
     window: z.union([
       windowSchema,
       z.strictObject({ title: windowTitle, durationSec: z.number().int().min(60).max(604800) }),
@@ -57,6 +86,7 @@ export const monitorSchema = z.object({
   group: z.string().trim().max(80).default(''),
   severity: z.enum(levels).default('Critical'),
   policyId: z.string().uuid().nullable().default(null),
+  dependsOn: z.array(z.string().uuid()).max(20).optional(),
   windows: z.array(windowSchema).max(maintenanceLimit).default([]),
 })
 export type MonitorInput = z.infer<typeof monitorSchema>

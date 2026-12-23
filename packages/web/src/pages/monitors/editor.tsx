@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { CalendarClock, Plus, Trash2 } from 'lucide-react'
-import { maxCheckTimeoutMs } from '@pulse/types'
+import { maintenanceLimit, maxCheckTimeoutMs } from '@pulse/types'
 import type {
   Monitor,
   MonitorSaved,
+  MonitorPreset,
   NotificationPolicy,
   Config,
   ProviderInfo,
@@ -26,6 +27,7 @@ import {
 import { Input } from '../../components/ui/input'
 import { Button } from '../../components/ui/button'
 import { SchemaForm, fieldDefaults, fieldValues } from '../../components/schema-form'
+import { DependencyFields } from './dependencies'
 
 export function PushKey({ secret, onClose }: { secret: string; onClose: () => void }) {
   const { t } = useI18n()
@@ -57,6 +59,9 @@ function MaintenanceFields({
   set: (items: Maintenance[]) => void
 }) {
   const { t } = useI18n()
+  const now = Date.now()
+  const remaining = windows.filter((w) => !(w.startsAt > 0 && w.endsAt > w.startsAt && w.endsAt <= now))
+  const expired = windows.length - remaining.length
   function update(i: number, change: Partial<Maintenance>) {
     set(windows.map((w, index) => (index === i ? { ...w, ...change } : w)))
   }
@@ -67,25 +72,41 @@ function MaintenanceFields({
           <CalendarClock size={16} />
           {t('维护窗口', 'Maintenance windows')}
         </h3>
-        <Button
-          size="sm"
-          variant="outline"
-          type="button"
-          onClick={() =>
-            set([
-              ...windows,
-              {
-                title: t('计划维护', 'Scheduled maintenance'),
-                startsAt: Date.now() + 3600000,
-                endsAt: Date.now() + 7200000,
-              },
-            ])
-          }
-        >
-          <Plus />
-          {t('添加时段', 'Add window')}
-        </Button>
+        <div className="row flex-wrap">
+          {expired > 0 && (
+            <Button size="sm" variant="ghost" type="button" onClick={() => set(remaining)}>
+              {t('清理已结束时段', 'Clear expired')} ({expired})
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            type="button"
+            disabled={windows.length >= maintenanceLimit}
+            onClick={() =>
+              set([
+                ...windows,
+                {
+                  title: t('计划维护', 'Scheduled maintenance'),
+                  startsAt: Date.now() + 3600000,
+                  endsAt: Date.now() + 7200000,
+                },
+              ])
+            }
+          >
+            <Plus />
+            {t('添加时段', 'Add window')}
+          </Button>
+        </div>
       </div>
+      {windows.length >= maintenanceLimit && (
+        <p className="subtle" role="status">
+          {t(
+            '已达到 ' + maintenanceLimit + ' 个时段上限，移除时段后可继续添加。',
+            'Limit of ' + maintenanceLimit + ' windows reached. Remove a window to add another.',
+          )}
+        </p>
+      )}
       {windows.map((w, i) => (
         <div className="stack rounded-lg border p-3" key={i}>
           <div className="row">
@@ -127,11 +148,17 @@ function MaintenanceFields({
     </div>
   )
 }
-export function MonitorEditor({ monitor, onClose }: { monitor?: Monitor; onClose: () => void }) {
+interface EditorProps {
+  monitor?: Monitor
+  preset?: MonitorPreset
+  onClose: () => void
+}
+export function MonitorEditor({ monitor, preset, onClose }: EditorProps) {
   const { t } = useI18n()
   const { data, error } = useProviders()
-  if (data?.monitors.some((p) => !monitor || p.id === monitor.provider)) {
-    return <Editor providers={data.monitors} monitor={monitor} onClose={onClose} />
+  const source = monitor ?? preset
+  if (data?.monitors.some((p) => !source || p.id === source.provider)) {
+    return <Editor providers={data.monitors} monitor={monitor} preset={preset} onClose={onClose} />
   }
   return (
     <Modal
@@ -149,27 +176,21 @@ export function MonitorEditor({ monitor, onClose }: { monitor?: Monitor; onClose
     </Modal>
   )
 }
-function Editor({
-  providers,
-  monitor,
-  onClose,
-}: {
-  providers: ProviderInfo[]
-  monitor?: Monitor
-  onClose: () => void
-}) {
+function Editor({ providers, monitor, preset, onClose }: EditorProps & { providers: ProviderInfo[] }) {
   const { t } = useI18n()
   const [key, setKey] = useState('')
   const admin = useUser().role === 'admin'
   const [allowAll, setAllowAll] = useState(() => hasAddressAccess(monitor))
   const policies = useData<NotificationPolicy[]>('/policies')
-  const [type, setType] = useState(monitor?.provider ?? providers[0].id)
+  const defaults = monitor ?? preset
+  const [type, setType] = useState(defaults?.provider ?? providers[0].id)
   const provider = providers.find((p) => p.id === type)
   const [config, setConfig] = useState<Config>(() =>
-    fieldDefaults(provider?.fields ?? [], monitor?.config),
+    fieldDefaults(provider?.fields ?? [], defaults?.config),
   )
   const [clear, setClear] = useState<string[]>([])
   const [windows, setWindows] = useState<Maintenance[]>(monitor?.windows ?? [])
+  const [dependsOn, setDependsOn] = useState(monitor?.dependsOn ?? [])
   const mutation = useMutation({
     mutationFn: async (form: FormData) => {
       if (!provider) throw new ApiError(409, 'provider_unavailable')
@@ -195,6 +216,7 @@ function Editor({
         severity: form.get('severity'),
         policyId: form.has('policyId') ? form.get('policyId') || null : (monitor?.policyId ?? null),
         windows,
+        dependsOn,
         expectedWindows: monitor?.windows,
       }
       return request<MonitorSaved>(
@@ -229,13 +251,21 @@ function Editor({
     <Modal wide fixedActions title={title} onClose={close}>
       <form className="flex min-h-0 flex-col" onSubmit={submit}>
         <div className="stack min-h-0 overflow-y-auto overscroll-contain p-4 sm:px-5">
+          {preset && (
+            <p className="subtle rounded-lg bg-muted p-3">
+              {t(
+                '已载入常用检测设置。请重新填写目标和凭据，并核对网络权限、依赖和通知策略。',
+                'Check settings loaded. Enter the target and credentials, then review network access, dependencies and notifications.',
+              )}
+            </p>
+          )}
           <div className="grid-fields">
             <Field label={t('监控名称', 'Monitor name')}>
               <Input
                 name="name"
                 required
                 placeholder={t('订单 API', 'Orders API')}
-                defaultValue={monitor?.name}
+                defaultValue={defaults?.name}
                 maxLength={120}
                 autoFocus
               />
@@ -291,7 +321,7 @@ function Editor({
                   min={5}
                   max={86400}
                   required
-                  defaultValue={monitor?.intervalSec ?? 60}
+                  defaultValue={defaults?.intervalSec ?? 60}
                 />
               </Field>
               <Field label={t('故障阈值（连续失败次数）', 'Failure threshold (checks)')}>
@@ -301,7 +331,7 @@ function Editor({
                   min={1}
                   max={100}
                   required
-                  defaultValue={monitor?.failureThreshold ?? 2}
+                  defaultValue={defaults?.failureThreshold ?? 2}
                 />
               </Field>
               {!provider.push && (
@@ -313,7 +343,7 @@ function Editor({
                       min={100}
                       max={maxCheckTimeoutMs}
                       required
-                      defaultValue={monitor?.timeoutMs ?? 10000}
+                      defaultValue={defaults?.timeoutMs ?? 10000}
                     />
                   </Field>
                   <Field label={t('失败重试次数', 'Retries per check')}>
@@ -323,7 +353,7 @@ function Editor({
                       min={0}
                       max={5}
                       required
-                      defaultValue={monitor?.retries ?? 1}
+                      defaultValue={defaults?.retries ?? 1}
                     />
                   </Field>
                   <Field label={t('性能下降阈值（毫秒，0 为关闭）', 'Degraded after (ms, 0 disables)')}>
@@ -333,7 +363,7 @@ function Editor({
                       min={0}
                       max={300000}
                       required
-                      defaultValue={monitor?.responseThresholdMs ?? 0}
+                      defaultValue={defaults?.responseThresholdMs ?? 0}
                     />
                   </Field>
                 </>
@@ -342,7 +372,7 @@ function Editor({
                 <select
                   name="severity"
                   className="control"
-                  defaultValue={monitor?.severity ?? 'Critical'}
+                  defaultValue={defaults?.severity ?? 'Critical'}
                 >
                   <option value="Critical">{t('严重', 'Critical')}</option>
                   <option value="Warning">{t('警告', 'Warning')}</option>
@@ -369,17 +399,18 @@ function Editor({
                 </Field>
               )}
               <Field label={t('分组', 'Group')}>
-                <Input name="group" defaultValue={monitor?.group} maxLength={80} />
+                <Input name="group" defaultValue={defaults?.group} maxLength={80} />
               </Field>
               <Field label={t('标签（逗号分隔）', 'Tags (comma-separated)')}>
                 <Input
                   name="tags"
-                  defaultValue={monitor?.tags.join(', ')}
+                  defaultValue={defaults?.tags.join(', ')}
                   placeholder="production, api"
                 />
               </Field>
             </div>
           </section>
+          <DependencyFields id={monitor?.id} value={dependsOn} onChange={setDependsOn} />
           <MaintenanceFields windows={windows} set={setWindows} />
         </div>
         {mutation.error && (

@@ -36,7 +36,7 @@ export function summarize(parts: Part[]): Rendered {
   const first = parts[0].message
   if (parts.length === 1) return first
   return {
-    title: 'Pulse · ' + parts.length + ' events',
+    title: 'Pulse · ' + parts.length + (parts[0].source?.language === 'zh' ? ' 条事件' : ' events'),
     body: parts.map(({ message }) => message.title + '\n' + message.body).join('\n\n'),
     severity: first.severity,
     format: first.format,
@@ -114,19 +114,24 @@ export function createOutbox(db: Database): Outbox {
       const part: Part = { source: job.source, message: job.message, kind: job.kind }
       if (job.group && job.source) {
         // A deferral moves due_at, but must not extend the original grouping window.
+        // Several batches may be created on the same tick. Prefer the smaller
+        // one on a tie so a full batch doesn't force every later event to send alone.
         const row = await q.one<DeliveryRow>(
           `SELECT * FROM deliveries WHERE group_key=? AND status='pending'
-      AND attempts=0 AND not_before>? AND channel_id=? ORDER BY created_at DESC LIMIT 1${db.dialect === 'postgres' ? ' FOR UPDATE' : ''}`,
+      AND attempts=0 AND not_before>? AND channel_id=? ORDER BY created_at DESC,LENGTH(payload),id LIMIT 1${db.dialect === 'postgres' ? ' FOR UPDATE' : ''}`,
           [job.group.key, job.at, job.channelId],
         )
         if (row) {
           const parts: Part[] = JSON.parse(row.payload)
           if (parts.some((p) => p.source?.batchId === job.source?.batchId)) return row.id
           const next = [...parts, part]
+          const summary = summarize(next)
           if (
             !parts.some((p) => p.source?.incidentId === job.source?.incidentId) &&
             next.length <= 20 &&
-            summarize(next).body.length <= 1800
+            summary.body.length <= 1800 &&
+            // A grouped alert can go to a byte-limited plain text fallback channel.
+            Buffer.byteLength(summary.title + '\n' + summary.body) <= 2048
           ) {
             await q.run('UPDATE deliveries SET payload=? WHERE id=?', [JSON.stringify(next), row.id])
             await addSource(q, row.id, job.source)

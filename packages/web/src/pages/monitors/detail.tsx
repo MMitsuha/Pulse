@@ -12,6 +12,7 @@ import { hasAddressAccess } from '../../components/reserved-addresses'
 import { Timeline } from './timeline'
 import { messages, State } from '../../components/monitor-status'
 import { Metrics } from '../../components/metrics'
+import { Percentiles } from '../../components/percentiles'
 import { HistoryPanel, Range } from '../../components/history'
 import { MonitorActions, BulkActions } from './actions'
 import { IncidentList } from '../incidents'
@@ -20,6 +21,8 @@ import { MonitorEditor, PushKey } from './editor'
 
 import { MaintenanceSummary } from './maintenance'
 import { CheckHistory } from './check-history'
+import { SaveTemplate, useCopyMonitor } from './presets'
+import { ProbePanel } from './probes'
 function Configuration({ m }: { m: Monitor }) {
   const { t, time } = useI18n()
   const admin = useUser().role !== 'viewer'
@@ -76,7 +79,8 @@ function Configuration({ m }: { m: Monitor }) {
       </dl>
       {admin && (
         <div className="spread">
-          <div>
+          <div className="row flex-wrap">
+            <SaveTemplate monitor={m} />
             {m.provider === 'heartbeat' && (
               <Button variant="outline" size="sm" onClick={() => setConfirm(true)}>
                 <KeySquare />
@@ -119,6 +123,7 @@ function Configuration({ m }: { m: Monitor }) {
 export function MonitorDetail() {
   const { id } = useParams({ strict: false })
   const { t, time, lang } = useI18n()
+  const duplicate = useCopyMonitor()
   const [editing, setEditing] = useState<Monitor>()
   const [tab, setTab] = useState('results'),
     [range, setRange] = useState<Period>('24h'),
@@ -157,9 +162,10 @@ export function MonitorDetail() {
           </p>
           <MaintenanceSummary monitor={m} />
         </div>
-        <MonitorActions monitor={m} onEdit={setEditing} expanded />
+        <MonitorActions monitor={m} onEdit={setEditing} onCopy={duplicate.copy} expanded />
       </header>
 
+      {duplicate.editor}
       {editing?.id === m.id && <MonitorEditor monitor={editing} onClose={() => setEditing(undefined)} />}
       <Failure error={error ?? history.error} />
       {history.data && (
@@ -182,6 +188,7 @@ export function MonitorDetail() {
               ],
             ]}
           />
+          <Percentiles monitorId={m.id} range={range} />
           <HistoryPanel
             history={history.data}
             range={range}
@@ -193,6 +200,9 @@ export function MonitorDetail() {
             <Timeline samples={checks.data ?? []} />
           </HistoryPanel>
         </>
+      )}
+      {['http', 'tcp', 'dns', 'tls', 'websocket', 'ping'].includes(m.provider) && (
+        <ProbePanel key={m.id} monitor={m} />
       )}
       <section className="panel detail-log min-w-0">
         <PageTabs

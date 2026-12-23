@@ -14,6 +14,21 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { cn } from '../lib/utils'
 
 const errors: Record<string, [string, string]> = {
+  template_name_taken: ['此模板名称已被使用', 'This template name is already in use'],
+  probe_region_taken: ['该监控已有同名地域', 'This region already exists for the monitor'],
+  probe_limit: ['每个监控最多添加 32 个地域', 'Up to 32 regions per monitor'],
+  probe_unsupported: ['该监控类型不支持地域探针', 'Regional probes do not support this monitor type'],
+  dependency_missing: ['上游监控不存在，请重新选择', 'An upstream monitor no longer exists'],
+  dependency_self: ['不能依赖自身', 'A monitor cannot depend on itself'],
+  dependency_duplicate: ['请勿重复选择同一上游监控', 'Remove duplicate upstream monitors'],
+  dependency_cycle: [
+    '此设置会形成循环依赖，请检查上下游关系',
+    'These dependencies would create a cycle',
+  ],
+  monitor_in_dependency: [
+    '其他监控依赖此服务，请先移除依赖关系',
+    'Remove downstream references before deleting this monitor',
+  ],
   private_access_admin: [
     '仅管理员可调整地址权限或修改受限目标',
     'Only admins can change address permissions or restricted targets',

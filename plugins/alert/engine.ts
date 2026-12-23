@@ -9,6 +9,8 @@ import type {
   DeliveryKind,
 } from '@pulse/types'
 import { candidates } from './catalog'
+import { dependencyDeadline } from './dependencies'
+import { notificationDetails } from './notification'
 import { audibleAt, matches, recipientKey, escalationKey } from './timing'
 
 interface Marker {
@@ -52,8 +54,9 @@ interface Evaluation {
   rule: AlertRule
   policy: NotificationPolicy
   now: number
+  blockedUntil: number
 }
-async function evaluateRule({ ctx, q, issue, rule, policy, now }: Evaluation) {
+async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: Evaluation) {
   const { incident: i } = issue
   const records = await q.all<Marker>('SELECT * FROM alert_state WHERE incident_id=? AND rule_id=?', [
     i.id,
@@ -106,14 +109,17 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now }: Evaluation) {
   }
   const eligible = audibleAt(policy, ended || initial ? now : Math.max(now, start))
   if (eligible > now) return eligible
+  if (!initial && blockedUntil) return blockedUntil
   const template = policy.templateId
     ? await q.one<NotificationTemplate>('SELECT * FROM notification_templates WHERE id=?', [
         policy.templateId,
       ])
     : null
+  let details: TemplateVars['builtIn']
   async function fire(stage: string, kind: DeliveryKind, channelIds: string[], repeatFrom?: number) {
     const sequence = (markers.get(stage)?.sequence ?? 0) + 1
     const source: MessageSource = {
+      language: policy.language,
       incidentId: i.id,
       ruleId: rule.id,
       monitorId: i.monitorId,
@@ -128,10 +134,9 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now }: Evaluation) {
     const vars = variables(issue, now, kind)
     let rendered
     try {
-      rendered = ctx.templates.render(template ?? null, vars)
+      if (template) rendered = ctx.templates.render(template, vars)
     } catch (error) {
       if (!(error instanceof Problem)) throw error
-      rendered = ctx.templates.render(null, vars)
       await q.run('INSERT INTO incident_history(id,incident_id,at,kind,detail) VALUES(?,?,?,?,?)', [
         randomUUID(),
         i.id,
@@ -139,6 +144,10 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now }: Evaluation) {
         'template_error',
         error.code,
       ])
+    }
+    if (!rendered) {
+      details ??= await notificationDetails(q, issue, policy.language)
+      rendered = ctx.templates.render(null, { ...vars, builtIn: details })
     }
     const message = { ...rendered, severity: i.severity }
     for (const channelId of new Set(channelIds)) {
@@ -153,6 +162,7 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now }: Evaluation) {
         policy.groupSec,
         policy.maxAttempts,
         policy.fallbackId,
+        ...(policy.language === 'zh' ? ['zh'] : []),
       ].join(':')
       await ctx.outbox.enqueue(q, {
         key: source.batchId + ':' + channelId,
@@ -191,7 +201,7 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now }: Evaluation) {
   for (const step of policy.escalations) {
     const stage = escalationKey(step)
     if (markers.has(stage)) continue
-    const due = i.startedAt + step.afterSec * 1000
+    const due = Math.max(i.startedAt + step.afterSec * 1000, blockedUntil)
     if (due <= now) await fire(stage, 'escalation', step.channelIds)
     else next = Math.min(next, due)
   }
@@ -199,7 +209,7 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now }: Evaluation) {
     const interval = Math.max(policy.repeatSec, policy.cooldownSec) * 1000
     const last = markers.get('reminder') ?? markers.get('initial')!
     if (last.sent_at != null) {
-      const due = last.sent_at + interval
+      const due = Math.max(last.sent_at + interval, blockedUntil)
       if (due <= now) await fire('reminder', 'reminder', policy.channelIds, last.sent_at)
       else next = Math.min(next, due)
     }
@@ -236,10 +246,15 @@ export function createEvaluator(ctx: Context) {
             if (window?.until_at) next = window.until_at
             else if (issue.current === 'PAUSED' || issue.current === 'MAINTENANCE') next = now + 60000
             else {
+              const blockedUntil =
+                issue.incident.endedAt === null ? await dependencyDeadline(q, issue.monitor, now) : 0
               for (const rule of candidates(issue, catalog.rules)) {
                 const policy = catalog.policies.get(rule.policyId)
                 if (policy)
-                  next = Math.min(next, await evaluateRule({ ctx, q, issue, rule, policy, now }))
+                  next = Math.min(
+                    next,
+                    await evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }),
+                  )
               }
             }
           }

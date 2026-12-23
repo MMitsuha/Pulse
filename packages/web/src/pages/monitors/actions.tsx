@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import { RefreshCw, Pause, Play, Pencil, Trash2 } from 'lucide-react'
+import { RefreshCw, Pause, Play, Pencil, Copy, Trash2 } from 'lucide-react'
 import type { Monitor } from '@pulse/types'
 import { request, invalidate, useUser } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
@@ -22,10 +22,12 @@ function useBulk(ids: string[], onSuccess?: () => void) {
 export function MonitorActions({
   monitor: m,
   onEdit,
+  onCopy,
   expanded = false,
 }: {
   monitor: Monitor
   onEdit: (monitor: Monitor) => void
+  onCopy: (monitor: Monitor) => void
   expanded?: boolean
 }) {
   const { t } = useI18n(),
@@ -56,6 +58,9 @@ export function MonitorActions({
       </IconButton>
       <IconButton label={t('编辑监控', 'Edit monitor')} onClick={() => onEdit(m)}>
         <Pencil />
+      </IconButton>
+      <IconButton label={t('复制监控', 'Duplicate monitor')} onClick={() => onCopy(m)}>
+        <Copy />
       </IconButton>
       <Failure error={op.error} />
     </div>

@@ -21,6 +21,7 @@
     "build": "node scripts/build.mjs && corepack pnpm --filter @pulse/web build",
     "build:server": "node scripts/build.mjs",
     "start": "node dist/pulse.mjs",
+    "probe": "node dist/probe.mjs",
     "verify": "corepack pnpm typecheck && corepack pnpm test && corepack pnpm build"
   },
   "dependencies": {

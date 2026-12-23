@@ -6,6 +6,7 @@ import type { Snapshot } from './snapshot'
 // All other operational tables have cascading foreign keys to these roots.
 // Existing accounts, the instance vault check and audit log must stay intact.
 const businessTables = [
+  'monitor_templates',
   'monitors',
   'notification_channels',
   'notification_templates',
@@ -35,6 +36,12 @@ export async function restoreSnapshot(
         throw new Problem(409, 'backup_target_not_empty')
     }
     const now = Date.now()
+    for (const { id, ...preset } of data.monitorTemplates)
+      await q.run('INSERT INTO monitor_templates(id,name,definition) VALUES(?,?,?)', [
+        id,
+        preset.name,
+        JSON.stringify(preset),
+      ])
     for (const { id, name, provider, enabled, config, network } of data.channels) {
       await q.run(
         'INSERT INTO notification_channels(id,name,provider,enabled,config,created_at) VALUES(?,?,?,?,?,?)',

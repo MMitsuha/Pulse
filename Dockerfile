@@ -32,6 +32,7 @@ RUN mkdir /data && chown node:node /data && chmod 700 /data
 FROM runtime
 COPY --from=production-deps /opt/pulse/node_modules ./node_modules
 COPY --from=build /opt/pulse/dist/pulse.mjs ./dist/pulse.mjs
+COPY --from=build /opt/pulse/dist/probe.mjs ./dist/probe.mjs
 COPY --from=build /opt/pulse/packages/web/dist ./packages/web/dist
 USER node
 EXPOSE 3001

@@ -16,6 +16,8 @@ import {
   Radio,
   CloudOff,
   ArrowLeft,
+  ShieldCheck,
+  ChartColumn,
 } from 'lucide-react'
 import { Brand, Preferences } from './components/brand'
 import { Failure, IconButton, Loading } from './components/common'
@@ -44,6 +46,8 @@ function Workspace({ sessionError, retry }: { sessionError: unknown; retry: () =
     { to: '/', text: t('概览', 'Overview'), icon: LayoutDashboard },
     { to: '/monitors', text: t('监控', 'Monitors'), icon: Activity },
     { to: '/incidents', text: t('故障事件', 'Incidents'), icon: TriangleAlert },
+    { to: '/certificates', text: t('证书到期', 'Certificates'), icon: ShieldCheck },
+    { to: '/reports', text: t('SLA 月报', 'SLA reports'), icon: ChartColumn },
     { to: '/alerts', text: t('告警', 'Alerts'), icon: Bell },
     { to: '/notifications', text: t('通知', 'Notifications'), icon: Send },
     ...(user.role !== 'viewer'
@@ -94,7 +98,7 @@ function Workspace({ sessionError, retry }: { sessionError: unknown; retry: () =
             <X />
           </IconButton>
         </div>
-        <nav className="mt-3 flex-1 space-y-1 overflow-y-auto">
+        <nav className="mt-3 min-h-0 flex-1 space-y-1 overflow-y-auto">
           {pages.map(({ to, text, icon: Icon }) => (
             <div
               key={to}

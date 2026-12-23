@@ -109,6 +109,12 @@ describe('portable configuration backups', () => {
       provider: 'heartbeat',
       authorized: true,
     })
+    await source.api('/monitor-templates', 'POST', { name: 'Staging template', monitorId: id })
+    const { token: probeToken } = await source.api<{ token: string }>(
+      '/monitors/' + id + '/probes',
+      'POST',
+      { region: 'Private region' },
+    )
     await source.api('/status-pages', 'POST', {
       slug: 'internal',
       title: 'Service health',
@@ -122,6 +128,8 @@ describe('portable configuration backups', () => {
       /source-only|source-token|heartbeat_hash|password_hash|authorized_by|vault-check|checked_at/,
     )
     expect(contents).not.toContain(push.pushKey!)
+    expect(contents).not.toContain(probeToken)
+    expect(contents).not.toContain('Private region')
     const target = await instance()
     const admin = await target.api<User>('/setup', 'POST', { ...credentials, username: 'destination' })
     const result = await target.api('/backup/restore', 'POST', { ...confirmed, backup })
@@ -131,6 +139,8 @@ describe('portable configuration backups', () => {
       user: null,
     })
     expect(await target.api('/tokens')).toEqual([])
+    expect(await target.api('/monitor-templates')).toEqual(await source.api('/monitor-templates'))
+    expect(await target.api('/monitors/' + id + '/probes')).toEqual([])
     expect(await target.api('/monitors/' + id)).toMatchObject({
       status: 'PAUSED',
       allowReserved: true,

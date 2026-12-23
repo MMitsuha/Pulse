@@ -53,6 +53,43 @@ it('appends scheduled windows once and preserves the next check and previous sam
   expect(await jobs.claim(2, window.endsAt)).toHaveLength(2)
 })
 
+it('expands weekly and month-end plans atomically without shifting the original day', async () => {
+  const { f, create, read, now } = await setup()
+  const id = await create('API')
+  const nextYear = new Date(now).getUTCFullYear() + 1
+  // Local 00:30 on Jan 31 in UTC+8, not Jan 30 UTC. Feb must not shift March.
+  const at = Date.UTC(nextYear, 0, 30, 16, 30)
+  const schedule = (ids: string[], frequency: string, count: number) => ({
+    action: 'maintenance',
+    ids,
+    window: { title: 'Deploy', startsAt: at, endsAt: at + 60000 },
+    repeat: { frequency, count, offsetMin: 480 },
+  })
+  const monthly = schedule([id], 'monthly', 3)
+  expect(await f.api(path, 'POST', monthly)).toEqual({ affected: 1 })
+  expect((await read(id)).windows.map((w) => w.startsAt)).toEqual([
+    at,
+    Date.UTC(nextYear, 2, -1, 16, 30),
+    Date.UTC(nextYear, 2, 30, 16, 30),
+  ])
+  expect(await f.api(path, 'POST', monthly)).toEqual({ affected: 0 })
+  const other = await create('Cache')
+  const weekly = schedule([id, other], 'weekly', 50)
+  expect((await f.request(path, 'POST', weekly)).status).toBe(409)
+  expect((await read(other)).windows).toEqual([])
+  await f.api(path, 'POST', schedule([other], 'weekly', 2))
+  expect((await read(other)).windows[1]).toMatchObject({
+    startsAt: at + 604800000,
+    endsAt: at + 604860000,
+  })
+  for (const bad of [
+    schedule([id], 'weekly', 51),
+    schedule([id], 'hourly', 3),
+    { ...monthly, window: { title: 'Now', durationSec: 900 } },
+  ])
+    expect((await f.request(path, 'POST', bad)).status).toBe(400)
+})
+
 it('invalidates in-flight work and ends overlapping active windows without touching paused or future schedules', async () => {
   const { f, create, read, service, now, clock, window, add, end } = await setup()
   const one = await create('API', [window]),
@@ -211,6 +248,29 @@ it('rejects conflicting edits from old forms without undoing newer maintenance',
   expect(result.status).toBe(409)
   expect(await result.json()).toMatchObject({ error: 'maintenance_conflict' })
   expect(await read(id)).toMatchObject({ name: 'Store', windows: [window] })
+})
+it('lets clients without expectedWindows replace and clear the calendar', async () => {
+  const { create, read, f, window } = await setup()
+  const id = await create('Store', [window])
+  const replacement = { ...window, title: 'Rescheduled' }
+  await f.api('/monitors/' + id, 'PUT', { ...def, windows: [replacement] })
+  expect((await read(id)).windows).toEqual([replacement])
+  await f.api('/monitors/' + id, 'PUT', { ...def, windows: [] })
+  expect((await read(id)).windows).toEqual([])
+})
+it('records the start when ending a scheduled window before the scheduler catches up', async () => {
+  const { create, read, f, clock, window, end, service, now } = await setup()
+  const id = await create('Store', [window])
+  const [job] = await service.claim(1, now)
+  await service.finish(job, { ok: true, message: 'Healthy' }, 1, now)
+  clock.mockReturnValue(window.startsAt + 1000)
+  await end([id])
+  expect((await read(id)).status).toBe('PENDING')
+  const events = await f.api<MonitorEvent[]>('/events?monitorId=' + id)
+  expect(events.slice(0, 2)).toMatchObject([
+    { previous: 'MAINTENANCE', status: 'PENDING', at: window.startsAt + 1000 },
+    { previous: 'UP', status: 'MAINTENANCE', at: window.startsAt },
+  ])
 })
 it('leaves a check alone when a new window starts beyond the current lease', async () => {
   const { create, service, window, now, add, read } = await setup()

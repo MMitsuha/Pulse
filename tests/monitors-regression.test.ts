@@ -65,6 +65,73 @@ it('breaks a failure streak when a restart skips an entire maintenance window', 
   expect(await f.api('/incidents')).toEqual([])
 })
 
+it.each(['keep', 'remove'])(
+  'accounts for elapsed maintenance before saving a calendar edit (%s past window)',
+  async (past) => {
+    const f = await manualScheduler()
+    const { now, clock } = freezeTime()
+    const elapsed = { title: 'Deploy', startsAt: now + 1000, endsAt: now + 2000 }
+    const future = { title: 'Patch', startsAt: now + 4000, endsAt: now + 5000 }
+    const { id } = await f.api<MonitorSaved>('/monitors', 'POST', { ...probe, windows: [elapsed] })
+    const jobs = f.app.ctx.get('monitors')!
+    const [before] = await jobs.claim(1, now)
+    await jobs.finish(before, { ok: false, message: 'Before deploy' }, 1, now)
+    clock.mockReturnValue(now + 3000)
+    await f.api('/monitors/' + id, 'PUT', {
+      ...probe,
+      expectedWindows: [elapsed],
+      windows: past === 'keep' ? [elapsed, future] : [future],
+    })
+    const [after] = await jobs.claim(1, Date.now())
+    await jobs.finish(after, { ok: false, message: 'After deploy' }, 1, Date.now())
+    expect(await f.api('/monitors/' + id)).toMatchObject({ status: 'PENDING', failures: 1 })
+    await f.app.ctx.get('incidents')!.drain()
+    expect(await f.api('/incidents')).toEqual([])
+    const events = await f.api<MonitorEvent[]>('/events?monitorId=' + id)
+    expect(events.filter((e) => e.status === 'MAINTENANCE')).toMatchObject([{ at: now + 1000 }])
+    expect(events.filter((e) => e.previous === 'MAINTENANCE')).toMatchObject([{ at: now + 2000 }])
+    expect(await jobs.claim(1, future.startsAt)).toEqual([])
+    expect(await f.api('/monitors/' + id)).toMatchObject({ status: 'MAINTENANCE' })
+  },
+)
+
+it('clears the last probe message on scheduled maintenance without losing the sample', async () => {
+  const f = await manualScheduler()
+  const { now } = freezeTime()
+  const { id } = await f.api<MonitorSaved>('/monitors', 'POST', {
+    ...probe,
+    windows: [{ title: 'Deploy', startsAt: now + 1000, endsAt: now + 2000 }],
+  })
+  const jobs = f.app.ctx.get('monitors')!
+  const [job] = await jobs.claim(1, now)
+  await jobs.finish(job, { ok: false, message: 'Connection refused' }, 1, now)
+  expect(await jobs.claim(1, now + 1000)).toEqual([])
+  expect(await f.api('/monitors/' + id)).toMatchObject({
+    status: 'MAINTENANCE',
+    message: null,
+    failures: 0,
+    checkedAt: now,
+  })
+  expect(await f.api('/monitors/' + id + '/results')).toMatchObject([{ message: 'Connection refused' }])
+})
+
+it('keeps an in-flight probe and its next deadline when clearing only past maintenance', async () => {
+  const f = await manualScheduler()
+  const { now } = freezeTime()
+  const expired = { title: 'Past', startsAt: now - 2000, endsAt: now - 1000 }
+  const future = { title: 'Next', startsAt: now + 4000, endsAt: now + 5000 }
+  const windows = [expired, future]
+  const { id } = await f.api<MonitorSaved>('/monitors', 'POST', { ...probe, windows })
+  const jobs = f.app.ctx.get('monitors')!
+  const [job] = await jobs.claim(1, now)
+  await f.api('/monitors/' + id, 'PUT', { ...probe, windows: [future], expectedWindows: windows })
+  expect(await jobs.finish(job, { ok: true, message: 'OK' }, 1, now + 1)).toBe(true)
+  expect(await f.api('/monitors/' + id)).toMatchObject({ status: 'UP', windows: [future] })
+  expect(await jobs.claim(1, future.startsAt - 1)).toEqual([])
+  expect(await jobs.claim(1, future.startsAt)).toEqual([])
+  expect(await f.api('/monitors/' + id)).toMatchObject({ status: 'MAINTENANCE' })
+})
+
 it('journals distinct windows once even if a reclaimed lease spans both of them', async () => {
   const f = await manualScheduler()
   const now = Date.now() + 60_000

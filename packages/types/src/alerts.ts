@@ -45,11 +45,14 @@ const channels = z
   .transform((ids) => [...new Set(ids)])
 const seconds = z.number().int().min(0).max(31536000)
 const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+export const notificationLanguageSchema = z.enum(['en', 'zh'])
+export type NotificationLanguage = z.infer<typeof notificationLanguageSchema>
 export const policySchema = z
   .object({
     name,
     channelIds: channels,
     templateId: id.nullable().default(null),
+    language: notificationLanguageSchema.optional(),
     recovery: z.boolean().default(true),
     repeatSec: seconds.default(0),
     cooldownSec: seconds.default(0),
@@ -131,6 +134,15 @@ export const templateSchema = z.object({
   format: z.enum(['text', 'markdown']).default('text'),
 })
 export type NotificationTemplate = z.infer<typeof templateSchema> & { id: string }
+export const notificationScenarios = [
+  'down',
+  'degraded',
+  'reminder',
+  'escalation',
+  'recovery',
+  'resolved',
+] as const
+export type NotificationScenario = (typeof notificationScenarios)[number]
 export const deliveryKinds = [
   'initial',
   'reminder',
@@ -171,6 +183,17 @@ export interface TemplateVars {
   kind: string
   message: string
   failures: string
+  /** Internal context for built-in messages. Never exposed to template expressions. */
+  builtIn?: {
+    language?: NotificationLanguage
+    lastStatus: Status
+    reason: string
+    endedAt?: string
+    latencyMs?: number
+    responseThresholdMs?: number
+    code?: number
+    certificateDays?: number
+  }
 }
 export const templateVariables = [
   'monitor.name',

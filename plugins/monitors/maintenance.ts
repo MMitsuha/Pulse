@@ -3,6 +3,90 @@ import { type Maintenance, type Status, maintenanceLimit } from '@pulse/types'
 import { replaceWindows, settings, type MonitorRow } from './records'
 import { maintenanceAt, nextDue } from './state'
 
+async function suspend(q: Query, journal: Journal, row: MonitorRow, until: number, now: number) {
+  const changedAt = row.status === 'MAINTENANCE' ? row.changed_at : now
+  const changed = await q.run(
+    `UPDATE monitors SET status='MAINTENANCE',failures=0,message=NULL,changed_at=?,due_at=?,
+      lease_until=NULL,lease_id=NULL WHERE id=? AND revision=? AND paused=0`,
+    [changedAt, until, row.id, row.revision],
+  )
+  if (!changed) return
+  if (row.status !== 'MAINTENANCE')
+    await journal.append(q, {
+      monitorId: row.id,
+      at: now,
+      status: 'MAINTENANCE',
+      previous: row.status,
+      message: 'Maintenance window',
+      failures: 0,
+      severity: settings(row).severity,
+    })
+  row.changed_at = changedAt
+  row.status = 'MAINTENANCE'
+  row.due_at = until
+  row.failures = 0
+  row.message = null
+}
+
+export async function pending(
+  q: Query,
+  journal: Journal,
+  row: MonitorRow,
+  at: number,
+  due: number,
+  message: string | null,
+  failures = 0,
+) {
+  const changedAt = row.status === 'PENDING' ? row.changed_at : at
+  await q.run(
+    `UPDATE monitors SET status='PENDING',changed_at=?,due_at=?,message=?,failures=?,
+      lease_until=NULL,lease_id=NULL WHERE id=?`,
+    [changedAt, due, message, failures, row.id],
+  )
+  if (row.status !== 'PENDING')
+    await journal.append(q, {
+      monitorId: row.id,
+      previous: row.status,
+      status: 'PENDING',
+      at,
+      failures,
+      message: message ?? 'Maintenance ended',
+      severity: settings(row).severity,
+    })
+  row.status = 'PENDING'
+  row.changed_at = changedAt
+  row.due_at = due
+  row.failures = failures
+  row.message = message
+}
+
+export async function syncMaintenance(
+  q: Query,
+  journal: Journal,
+  row: MonitorRow,
+  windows: Maintenance[],
+  now: number,
+) {
+  // A restart, a late check or an expired lease can skip a whole window.
+  // Advance due_at past each merged interval so it cannot be replayed.
+  if (row.paused || row.due_at > now) return false
+  let changed = false
+  if (row.status === 'MAINTENANCE' && !maintenanceAt(windows, row.due_at)) {
+    await pending(q, journal, row, row.due_at, row.due_at, null)
+    changed = true
+  }
+  for (const w of windows) {
+    if (w.startsAt > now) break
+    if (w.endsAt <= row.due_at) continue
+    const until = maintenanceAt(windows, w.startsAt) ?? w.endsAt
+    await suspend(q, journal, row, until, w.startsAt)
+    changed = true
+    if (until > now) break
+    await pending(q, journal, row, until, until, null)
+  }
+  return changed
+}
+
 /** The caller owns the monitor row lock for the entire edit. Never round-trip
  * provider fields, credentials or routing settings for a calendar operation. */
 export async function changeMaintenance(
@@ -11,20 +95,23 @@ export async function changeMaintenance(
   row: MonitorRow,
   windows: Maintenance[],
   now: number,
-  entry: Maintenance | null,
+  entries: Maintenance[] | null,
 ) {
   const active = maintenanceAt(windows, now)
   let updated: Maintenance[]
-  if (entry) {
-    if (entry.endsAt <= now) throw new Problem(400, 'window_expired')
-    if (
-      windows.some(
-        (w) => w.startsAt === entry.startsAt && w.endsAt === entry.endsAt && w.title === entry.title,
-      )
+  let first: Maintenance | undefined
+  if (entries) {
+    if (entries.some((w) => w.endsAt <= now)) throw new Problem(400, 'window_expired')
+    const additions = entries.filter(
+      (entry) =>
+        !windows.some(
+          (w) => w.startsAt === entry.startsAt && w.endsAt === entry.endsAt && w.title === entry.title,
+        ),
     )
-      return false
-    if (windows.length >= maintenanceLimit) throw new Problem(409, 'maintenance_limit')
-    updated = [...windows, entry]
+    if (!additions.length) return false
+    if (windows.length + additions.length > maintenanceLimit) throw new Problem(409, 'maintenance_limit')
+    first = additions[0]
+    updated = [...windows, ...additions]
   } else {
     if (!active) return false
     // End only intervals that have started. An interval starting at exactly
@@ -33,11 +120,18 @@ export async function changeMaintenance(
       .filter((w) => w.startsAt !== now)
       .map((w) => (w.startsAt < now && w.endsAt > now ? { ...w, endsAt: now } : w))
   }
+  const crossed = await syncMaintenance(q, journal, row, windows, now)
   await replaceWindows(q, row.id, updated)
   if (row.paused) return 'preserve'
   // Only interrupt probes whose lease can overlap the new window. The
   // completion transaction will read the new calendar for the next deadline.
-  if (entry && row.lease_id && row.lease_until && entry.startsAt > Math.max(row.lease_until, now))
+  if (
+    !crossed &&
+    first &&
+    row.lease_id &&
+    row.lease_until &&
+    first.startsAt > Math.max(row.lease_until, now)
+  )
     return 'preserve'
 
   const until = maintenanceAt(updated, now)

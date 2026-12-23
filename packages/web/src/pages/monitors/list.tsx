@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Link } from '@tanstack/react-router'
+import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Activity, Search, LayoutGrid, List, Folder, MonitorCheck } from 'lucide-react'
 import { states, type Monitor } from '@pulse/types'
 import { canKeepData, useData, useUser } from '../../lib/api'
@@ -11,6 +11,52 @@ import { Failure, Heading, Loading, Empty, CheckBox } from '../../components/com
 import { State, Strip, statusInfo } from '../../components/monitor-status'
 import { MonitorActions, BulkActions } from './actions'
 import { AddMonitor, MonitorEditor } from './editor'
+import { MonitorTemplates, useCopyMonitor } from './presets'
+
+function needsAttention(m: Monitor) {
+  return (
+    m.status === 'DOWN' ||
+    m.status === 'DEGRADED' ||
+    ((m.status === 'UP' || m.status === 'PENDING') && m.failures > 0)
+  )
+}
+
+function ValueFilter({
+  label,
+  all,
+  values,
+  value,
+  onChange,
+  uppercase = false,
+}: {
+  label: string
+  all: string
+  values: string[]
+  value: string
+  onChange: (value: string) => void
+  uppercase?: boolean
+}) {
+  const { t } = useI18n()
+  if (!values.length && !value) return null
+  return (
+    <select
+      className="control w-auto max-w-44"
+      aria-label={label}
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+    >
+      <option value="">{all}</option>
+      {values.map((item) => (
+        <option key={item} value={item}>
+          {uppercase ? item.toUpperCase() : item}
+        </option>
+      ))}
+      {value && !values.includes(value) && (
+        <option value={value}>{value + t('（已移除）', ' (removed)')}</option>
+      )}
+    </select>
+  )
+}
 
 function Tags({ monitor: m }: { monitor: Monitor }) {
   return (
@@ -39,39 +85,52 @@ export function Monitors() {
   const { t, lang, time } = useI18n()
   const admin = useUser().role !== 'viewer'
   const { data, error } = useData<Monitor[]>('/monitors', true, 30000)
+  const navigate = useNavigate()
+  const state = useLocation({
+    select: (location) => {
+      const status: unknown = location.search.status
+      return status === 'attention' ? status : (states.find((s) => s === status) ?? '')
+    },
+  })
   const [search, setSearch] = useState(''),
     [tag, setTag] = useState(''),
     [group, setGroup] = useState(''),
-    [state, setState] = useState(''),
+    [provider, setProvider] = useState(''),
     [sort, setSort] = useState('name')
   const [cards, setCards] = useState(() => localStorage.getItem('pulse-monitor-view') === 'cards')
+  const duplicate = useCopyMonitor()
   const [editing, setEditing] = useState<Monitor>()
   const [selected, setSelected] = useState<string[]>([])
   const [page, setPage] = useState(0)
+  const [pageStatus, setPageStatus] = useState(state)
   const [grouped, setGrouped] = useState(false)
   if (!data || !canKeepData(error)) return error ? <Failure error={error} /> : <Loading />
   const q = search.trim().toLowerCase()
-  const list = data
-    .filter(
-      (m) =>
-        (!state || m.status === state) &&
-        (!tag || m.tags.includes(tag)) &&
-        (!group || m.group === group) &&
-        [m.name, m.provider, m.group, ...m.tags].join(' ').toLowerCase().includes(q),
-    )
-    .sort((a, b) =>
-      sort === 'status'
-        ? a.status.localeCompare(b.status)
-        : sort === 'latest'
-          ? b.createdAt - a.createdAt
-          : sort === 'uptime'
-            ? (a.uptime ?? 101) - (b.uptime ?? 101)
-            : sort === 'latency'
-              ? (b.latencyMs ?? -1) - (a.latencyMs ?? -1)
-              : a.name.localeCompare(b.name, lang),
-    )
+  const filtered = !!(state || provider || group || tag || search)
+  const matching = data.filter(
+    (m) =>
+      (!provider || m.provider === provider) &&
+      (!tag || m.tags.includes(tag)) &&
+      (!group || m.group === group) &&
+      (!q || [m.name, m.provider, m.group, ...m.tags].join(' ').toLowerCase().includes(q)),
+  )
+  const attention = matching.filter(needsAttention)
+  const list =
+    state === 'attention' ? attention : state ? matching.filter((m) => m.status === state) : matching
+  list.sort((a, b) =>
+    sort === 'status'
+      ? a.status.localeCompare(b.status)
+      : sort === 'latest'
+        ? b.createdAt - a.createdAt
+        : sort === 'uptime'
+          ? (a.uptime ?? 101) - (b.uptime ?? 101)
+          : sort === 'latency'
+            ? (b.latencyMs ?? -1) - (a.latencyMs ?? -1)
+            : a.name.localeCompare(b.name, lang),
+  )
   const tags = [...new Set(data.flatMap((m) => m.tags))].sort()
   const groups = [...new Set(data.map((m) => m.group).filter(Boolean))].sort()
+  const providers = [...new Set(data.map((m) => m.provider))].sort()
   const pageSize = 40
   const pages = Math.ceil(list.length / pageSize)
   const current = Math.max(0, Math.min(pages - 1, page))
@@ -80,15 +139,38 @@ export function Monitors() {
     setPage(next)
     setSelected([])
   }
+  function changeStatus(status: string) {
+    void navigate({
+      to: '/monitors',
+      search: status ? { status } : {},
+      replace: true,
+      resetScroll: false,
+    })
+  }
+  function clearFilters() {
+    changePage(0)
+    if (state) changeStatus('')
+    setSearch('')
+    setProvider('')
+    setGroup('')
+    setTag('')
+  }
   const selection = visible.filter((m) => selected.includes(m.id))
   const ids = selection.map((m) => m.id)
   // A live update can remove rows without a filter click. A returning row
   // must be selected explicitly again, including during a confirmation.
-  if (ids.length !== selected.length) setSelected(ids)
-  if (page !== current) setPage(current)
+  if (pageStatus !== state) {
+    setPageStatus(state)
+    changePage(0)
+  } else {
+    if (ids.length !== selected.length) setSelected(ids)
+    if (page !== current) setPage(current)
+  }
+  const showGroups = grouped && groups.length > 0
+  const ungrouped = t('未分组', 'Ungrouped')
   const sections = new Map<string, Monitor[]>()
   for (const m of visible) {
-    const key = grouped ? m.group || t('未分组', 'Ungrouped') : ''
+    const key = showGroups ? m.group : ''
     const items = sections.get(key) ?? []
     items.push(m)
     sections.set(key, items)
@@ -117,14 +199,20 @@ export function Monitors() {
           data.filter((m) => m.status === 'UP').length + ' of ' + data.length + ' services up',
         )}
       >
-        {admin && <AddMonitor />}
+        {admin && (
+          <>
+            <MonitorTemplates />
+            <AddMonitor />
+          </>
+        )}
       </Heading>
       <Failure error={error} />
+      {duplicate.editor}
       {admin && editing && <MonitorEditor monitor={editing} onClose={() => setEditing(undefined)} />}
-      {!!data.length && (
+      {(!!data.length || filtered) && (
         <>
           <section className="spread">
-            <div className="row min-w-0 flex-1 flex-wrap">
+            <div className="row min-w-0 flex-wrap md:flex-1">
               <div className="relative min-w-40 flex-1 sm:max-w-xs">
                 <Search className="absolute top-2.5 left-3 text-muted-foreground" size={16} />
                 <Input
@@ -143,50 +231,51 @@ export function Monitors() {
                 className="control w-auto max-w-full"
                 aria-label={t('状态', 'Status')}
                 value={state}
-                onChange={(e) => {
-                  changePage(0)
-                  setState(e.target.value)
-                }}
+                onChange={(e) => changeStatus(e.target.value)}
               >
                 <option value="">{t('全部状态', 'All statuses')}</option>
+                <option value="attention">
+                  {t('需关注', 'Needs attention')} ({attention.length})
+                </option>
                 {states.map((x) => (
                   <option value={x} key={x}>
                     {statusInfo[x][lang]}
                   </option>
                 ))}
               </select>
-              {!!groups.length && (
-                <select
-                  className="control w-auto max-w-44"
-                  aria-label={t('分组', 'Group')}
-                  value={group}
-                  onChange={(e) => {
+              {(providers.length > 1 || provider) && (
+                <ValueFilter
+                  label={t('筛选监控类型', 'Filter monitor type')}
+                  all={t('全部类型', 'All types')}
+                  values={providers}
+                  value={provider}
+                  uppercase
+                  onChange={(value) => {
                     changePage(0)
-                    setGroup(e.target.value)
+                    setProvider(value)
                   }}
-                >
-                  <option value="">{t('全部分组', 'All groups')}</option>
-                  {groups.map((g) => (
-                    <option key={g}>{g}</option>
-                  ))}
-                </select>
+                />
               )}
-              {!!tags.length && (
-                <select
-                  className="control w-auto max-w-44"
-                  aria-label={t('标签', 'Tag')}
-                  value={tag}
-                  onChange={(e) => {
-                    changePage(0)
-                    setTag(e.target.value)
-                  }}
-                >
-                  <option value="">{t('全部标签', 'All tags')}</option>
-                  {tags.map((g) => (
-                    <option key={g}>{g}</option>
-                  ))}
-                </select>
-              )}
+              <ValueFilter
+                label={t('分组', 'Group')}
+                all={t('全部分组', 'All groups')}
+                values={groups}
+                value={group}
+                onChange={(value) => {
+                  changePage(0)
+                  setGroup(value)
+                }}
+              />
+              <ValueFilter
+                label={t('标签', 'Tag')}
+                all={t('全部标签', 'All tags')}
+                values={tags}
+                value={tag}
+                onChange={(value) => {
+                  changePage(0)
+                  setTag(value)
+                }}
+              />
             </div>
             <div className="row flex-wrap">
               <select
@@ -222,6 +311,21 @@ export function Monitors() {
               </div>
             </div>
           </section>
+          {filtered && (
+            <div className="row flex-wrap text-[13px]">
+              <span className="text-muted-foreground" role="status">
+                {t(
+                  '匹配 ' + list.length + ' 个服务',
+                  list.length === 1 ? '1 matching service' : list.length + ' matching services',
+                )}
+                {state === 'attention' &&
+                  t(' · 故障、性能下降或最近检测失败', ' · Down, degraded or failing checks')}
+              </span>
+              <button type="button" className="link" onClick={clearFilters}>
+                {t('清空筛选', 'Clear filters')}
+              </button>
+            </div>
+          )}
           {pages > 1 && (
             <div className="spread">
               <span className="subtle">
@@ -289,29 +393,19 @@ export function Monitors() {
                 ? t('未找到匹配的监控', 'No matching monitors')
                 : t('添加你的第一个监控', 'Add your first monitor')
             }
-          >
-            {data.length > 0 && (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setSearch('')
-                  setState('')
-                  setGroup('')
-                  setTag('')
-                }}
-              >
-                {t('清空筛选', 'Clear filters')}
-              </Button>
-            )}
-          </Empty>
+          />
         </div>
       )}
       {[...sections.entries()].map(([section, items]) => (
         <section className="stack" key={section}>
-          {section && (
+          {showGroups && (
             <h2 className="title row">
               <Folder size={17} />
-              {section} <span className="subtle">{items.length}</span>
+              <span className="truncate">
+                {section ||
+                  (groups.includes(ungrouped) ? t('未设置分组', 'No group assigned') : ungrouped)}
+              </span>
+              <span className="subtle">{items.length}</span>
             </h2>
           )}
           <div className={cn('grid gap-4', cards ? 'md:grid-cols-2 xl:grid-cols-3' : 'md:hidden')}>
@@ -331,7 +425,7 @@ export function Monitors() {
                     <Activity size={14} />
                     {number(m.uptime, '%', 2)} · {number(m.latencyMs, ' ms')}
                   </span>
-                  <MonitorActions monitor={m} onEdit={setEditing} />
+                  <MonitorActions monitor={m} onEdit={setEditing} onCopy={duplicate.copy} />
                 </div>
               </article>
             ))}
@@ -375,7 +469,7 @@ export function Monitors() {
                       </td>
                       {admin && (
                         <td>
-                          <MonitorActions monitor={m} onEdit={setEditing} />
+                          <MonitorActions monitor={m} onEdit={setEditing} onCopy={duplicate.copy} />
                         </td>
                       )}
                     </tr>

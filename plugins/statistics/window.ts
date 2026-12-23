@@ -3,6 +3,7 @@ import type { MetricPoint, Period } from '@pulse/types'
 
 const hour = 3600000,
   day = 24 * hour
+export const dailyRetentionMs = 730 * day
 const periods: Record<Period, number> = { '24h': 24, '7d': 7, '30d': 30, '90d': 90 }
 interface Counts {
   samples: number
@@ -13,10 +14,15 @@ interface Counts {
 
 // A rolling day normally intersects 25 hourly buckets. Retain the precise partial
 // first hour from raw samples. The retention plugin keeps at least one full day.
-function source(range: Period, now: number, id?: string) {
+export function source(range: Period | { from: number }, now: number, id?: string) {
   const step = range === '24h' ? hour : day
   const last = Math.floor(now / step) * step
-  const lower = range === '24h' ? now - day : last - (periods[range] - 1) * step
+  const lower =
+    typeof range === 'object'
+      ? range.from
+      : range === '24h'
+        ? now - day
+        : last - (periods[range] - 1) * step
   const firstFull = Math.ceil(lower / step) * step
   const filter = id ? ' AND monitor_id=?' : ''
   const ids = id ? [id] : []

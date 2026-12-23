@@ -8,6 +8,7 @@ import {
   type MonitorSettings,
 } from '@pulse/types'
 import { audibleAt, matches, recipientKey, escalationKey } from './timing'
+import { dependencyDeadline } from './dependencies'
 
 interface RuleRow {
   id: string
@@ -148,11 +149,13 @@ export const policiesPlugin = definePlugin({
             // The interval may change while a reminder is grouped or deferred.
             if (source.repeatFrom !== undefined) {
               const due = source.repeatFrom + Math.max(active.repeatSec, active.cooldownSec) * 1000
-              return audibleAt(active, Math.max(due, now))
+              if (due > now) return audibleAt(active, due)
             }
           }
         }
-        return audibleAt(active, now)
+        const allowed = audibleAt(active, now)
+        if (ended || allowed > now) return allowed
+        return Math.max(now, await dependencyDeadline(q, issue.monitor, now))
       },
     }
     ctx.provide('policies', catalog)

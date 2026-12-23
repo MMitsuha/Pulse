@@ -6,11 +6,13 @@ import type {
   MonitorSettings,
   Status,
   NotificationPolicy,
+  NotificationLanguage,
   AlertRule,
 } from '@pulse/types'
 import type { NotificationMessage } from './providers'
 import type { Query } from './services'
 export interface MessageSource {
+  language?: NotificationLanguage
   incidentId: string
   monitorId: string
   ruleId: string

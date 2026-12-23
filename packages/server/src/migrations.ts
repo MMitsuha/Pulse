@@ -111,6 +111,15 @@ export async function migrate(db: Database) {
       'CREATE INDEX deliveries_by_status_date ON deliveries(status,created_at,id)',
       'CREATE INDEX results_by_failure ON monitor_results(monitor_id,at,id) WHERE ok=0',
     ],
+    [
+      'CREATE TABLE monitor_templates (id TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL, definition TEXT NOT NULL)',
+      `CREATE TABLE monitor_probes (
+        id TEXT PRIMARY KEY, monitor_id TEXT NOT NULL REFERENCES monitors(id) ON DELETE CASCADE,
+        region TEXT NOT NULL, token_hash TEXT UNIQUE NOT NULL, samples TEXT NOT NULL DEFAULT '[]',
+        disabled INTEGER NOT NULL DEFAULT 0, created_at BIGINT NOT NULL, next_at BIGINT NOT NULL,
+        lease_id TEXT, lease_until BIGINT, revision INTEGER,
+        UNIQUE(monitor_id,region))`,
+    ],
   ]
   await db.tx(async (q) => {
     if (db.dialect === 'postgres') await q.one('SELECT pg_advisory_xact_lock(68072001)')
