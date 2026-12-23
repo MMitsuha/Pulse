@@ -26,7 +26,6 @@ async function main() {
       publicOrigin: origin,
       setupCode: env.PULSE_SETUP_CODE,
       allowedHosts: env.PULSE_PRIVATE_HOSTS?.split(','),
-      telegramFakeIp: env.PULSE_TELEGRAM_FAKE_IP === 'true',
     })
     await app.listen(port, env.HOST || '127.0.0.1')
     logJson('info', 'server.ready', { port, dialect: app.ctx.get('db')!.dialect })

@@ -15,6 +15,7 @@ const schema = z.strictObject({
 
 export const discord = defineNotifier({
   id: 'discord',
+  networkTarget: { type: 'url', field: 'url' },
   name: 'Discord',
   capabilities: ['text', 'markdown'],
   fields: [robotUrl],

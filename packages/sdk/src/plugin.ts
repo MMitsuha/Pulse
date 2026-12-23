@@ -1,4 +1,4 @@
-import type { Config, Field, Navigation, PluginKind, ExtensionPage } from '@pulse/types'
+import type { Config, Field, Navigation, PluginKind, ExtensionPage, ChannelNetwork } from '@pulse/types'
 import type { Context } from 'cordis'
 import type { MonitorProvider, NotifierProvider, Network, ProviderRegistry } from './providers'
 
@@ -6,7 +6,7 @@ declare module 'cordis' {
   interface Context {
     providers: ProviderRegistry
     network: Network
-    notifierNetwork: (provider: string) => Network
+    notifierNetwork: (provider: NotifierProvider, config: Config, policy?: ChannelNetwork) => Network
     monitorNetwork: (
       fields: Field[],
       job: { config: Config; allowPrivate: boolean; allowReserved?: boolean },

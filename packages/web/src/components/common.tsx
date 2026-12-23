@@ -29,6 +29,15 @@ const errors: Record<string, [string, string]> = {
   invalid_expression: ['模板只支持使用双花括号引用变量', 'Use only variables in double braces'],
   unknown_variable: ['模板包含未定义变量', 'Unknown template variable'],
   in_use: ['此项目仍在使用，请先解除关联', 'Remove references before deleting this item'],
+  invalid_channel_proxy: [
+    '代理地址无效。仅支持 HTTP 或 HTTPS 来源，带凭据时须使用 HTTPS。',
+    'Use an HTTP or HTTPS proxy origin. Credentials require HTTPS.',
+  ],
+  invalid_channel_ca: [
+    '请为 HTTPS 或 SMTP 目标提供有效的 PEM 证书。',
+    'Provide a valid PEM certificate for an HTTPS or SMTP destination.',
+  ],
+  channel_target_missing: ['该插件未声明网络目标。', 'The provider has no declared network target.'],
   channel_unavailable: ['渠道已禁用或插件不可用', 'Channel disabled or plugin unavailable'],
   incident_not_active: ['故障状态已更改，请刷新', 'Incident state has changed. Refresh to continue.'],
   monitor_in_rule: [

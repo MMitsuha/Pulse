@@ -81,6 +81,7 @@ class Providers extends Service implements ProviderRegistry {
       name: p.name,
       fields: p.fields,
       capabilities: p.capabilities,
+      networkTarget: p.networkTarget,
       lifecycle,
       validate: (input) => p.validate(input),
       send(input) {

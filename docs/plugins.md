@@ -60,6 +60,7 @@ export const headCheck = defineMonitor({
 请参考 [Webhook 插件](../plugins/notifier-webhook/index.ts) 和 [SDK 类型](../packages/sdk/src/providers.ts)。使用 `defineNotifier` 声明唯一 ID、名称、配置字段、格式能力、`validate` 和 `send`。
 
 - `validate(config)` 校验并规范化配置，返回可再次通过校验的普通 JSON。拒绝未知字段。错误使用固定的 `Problem` 代码和可公开的字段名。
+- 在 `defineNotifier` 中声明 `networkTarget` 即可启用渠道高级设置。固定 HTTPS 来源用 `{ type: 'origin', origin: 'https://notify.example.org' }`，用户配置的 URL 用 `{ type: 'url', field: 'url' }`，SMTP 用 `{ type: 'smtp', field: 'host' }` 并提供规范化端口 `port`。未声明目标的插件保留原默认网络策略。
 - `send({ config, message, signal, network })` 只在渠道确认接收后完成。HTTP 2xx 仍可能含供应商的业务失败码，请同时检查。
 - 将 `message.idempotencyKey` 传给支持它的渠道。投递器拥有重试与备用路由，适配器不要再实现独立重试。
 - HTTP 请求使用 `network.request`。原始 TCP、TLS 或 SMTP 使用 `network.resolve` 返回的批准地址连接，同时保留原始域名的 TLS 身份校验。不要进行二次解析或自动跟随重定向。

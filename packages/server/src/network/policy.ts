@@ -1,3 +1,4 @@
+import type { ChannelNetwork } from '@pulse/types'
 import { lookup } from 'node:dns/promises'
 import { isIP } from 'node:net'
 import { domainToASCII } from 'node:url'
@@ -36,7 +37,7 @@ function approve(
   family: number,
   allowPrivate: boolean,
   allowReserved: boolean,
-  allowFakeIp = false,
+  allowFakeIp?: boolean,
 ) {
   if ((family !== 4 && family !== 6) || isIP(address) !== family || address.includes('%')) {
     throw new NetworkError('Invalid address')
@@ -47,8 +48,12 @@ function approve(
   if (platformAddresses.has(ip.toString()) || (ip instanceof ipaddr.IPv6 && ip.match(awsLocal))) {
     throw new NetworkError('Destination not permitted')
   }
-  if (allowFakeIp && ip instanceof ipaddr.IPv4 && ip.match(fakeIpPool))
+  // For channels Fake-IP and other reserved ranges have separate grants.
+  // Monitors retain their existing combined reserved-address permission.
+  if (allowFakeIp !== undefined && ip instanceof ipaddr.IPv4 && ip.match(fakeIpPool)) {
+    if (!allowFakeIp) throw new NetworkError('Reserved address blocked')
     return { address, family } as const
+  }
   const internet = range === 'unicast' && (ip instanceof ipaddr.IPv4 || ip.match(globalIPv6))
   const local = range === 'private' || range === 'uniqueLocal' || range === 'loopback'
   if (local && !allowPrivate) throw new NetworkError('Local destination not allowed')
@@ -63,7 +68,7 @@ function approve(
 export function createResolver(
   allowedHosts: string[],
   reservedHost?: string | string[],
-  fakeIpHost?: string,
+  channel?: { host: string; policy: ChannelNetwork },
 ): Network['resolve'] {
   const reservedTargets = new Set(
     (Array.isArray(reservedHost) ? reservedHost : reservedHost ? [reservedHost] : [])
@@ -74,10 +79,12 @@ export function createResolver(
   return async (value, signal) => {
     const host = hostname(value)
     if (!host || metadataNames.has(host)) throw new NetworkError('Destination not permitted')
-    const allowPrivate = localHosts.has(host)
-    const allowReserved = reservedTargets.has(host)
+    const grant = host === channel?.host ? channel.policy : undefined
+    const allowPrivate = localHosts.has(host) || !!grant?.allowPrivate
+    const allowReserved = reservedTargets.has(host) || !!grant?.allowReserved
+    const allowFakeIp = grant ? !!grant.allowFakeIp : undefined
     const family = isIP(host)
-    if (family) return approve(host, family, allowPrivate, allowReserved)
+    if (family) return approve(host, family, allowPrivate, allowReserved, allowFakeIp)
 
     // getaddrinfo cannot be cancelled. Stop waiting immediately and never use a late answer.
     let cancel!: () => void
@@ -89,7 +96,7 @@ export function createResolver(
       const answers = await Promise.race([lookup(host, { all: true, order: 'verbatim' }), cancelled])
       if (!answers.length) throw new NetworkError('No address available')
       const checked = answers.map(({ address, family }) =>
-        approve(address, family, allowPrivate, allowReserved, host === fakeIpHost),
+        approve(address, family, allowPrivate, allowReserved, allowFakeIp),
       )
       return checked[0]
     } finally {

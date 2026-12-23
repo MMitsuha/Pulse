@@ -18,6 +18,7 @@ const sentMessage = z.object({ message_id: z.number().int().min(0) })
 
 export const telegram = defineNotifier({
   id: 'telegram',
+  networkTarget: { type: 'origin', origin: 'https://api.telegram.org' },
   name: 'Telegram',
   capabilities: ['text'],
   fields: [

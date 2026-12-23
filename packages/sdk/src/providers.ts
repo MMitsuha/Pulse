@@ -2,6 +2,10 @@ import type { Config, ProviderInfo, Capability } from '@pulse/types'
 import type { Context } from 'cordis'
 
 export interface Network {
+  /** Per-channel trust anchor for SMTP. HTTPS is handled by request(). */
+  readonly caPem?: string
+  /** Connect through an explicit proxy to a previously approved IP. */
+  tunnel?: (address: string, port: number, signal: AbortSignal) => Promise<import('node:net').Socket>
   /** Resolve and approve every answer, then pin the address until connection. */
   resolve(hostname: string, signal: AbortSignal): Promise<{ address: string; family: 4 | 6 }>
   /** No redirects. Bounded response. Resolution pinned and host/SNI preserved. */

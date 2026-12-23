@@ -49,8 +49,6 @@ spec:
               value: "${PULSE_HOST_PORT}"
             - name: PULSE_ORIGIN
               value: "https://${PULSE_PUBLIC_HOST},https://${PULSE_LAN_HOST}"
-            - name: PULSE_TELEGRAM_FAKE_IP
-              value: "${PULSE_TELEGRAM_FAKE_IP}"
             - name: PULSE_SETUP_CODE
               valueFrom:
                 secretKeyRef:

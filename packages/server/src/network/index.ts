@@ -1,8 +1,9 @@
-import { maxCheckTimeoutMs } from '@pulse/types'
+import { openTunnel } from './tunnel'
+import { maxCheckTimeoutMs, type ChannelNetwork } from '@pulse/types'
 import http, { type IncomingMessage } from 'node:http'
 import https from 'node:https'
 import { isIP } from 'node:net'
-import { checkServerIdentity } from 'node:tls'
+import { checkServerIdentity, connect as connectTls } from 'node:tls'
 import { NetworkError, networkFailure, type Network } from '@pulse/sdk'
 import { createResolver, hostname } from './policy'
 
@@ -84,14 +85,10 @@ async function readResponse(response: IncomingMessage, limit: number): Promise<R
 
 export function createNetwork(
   allowedHosts: string[] = [],
-  options: { reservedHost?: string | string[]; fakeIpOrigin?: string } = {},
+  options: { reservedHost?: string | string[]; channel?: { host: string; policy: ChannelNetwork } } = {},
 ): Network {
-  const resolve = createResolver(allowedHosts, options.reservedHost)
-  // This exception is for one HTTPS origin. Raw lookups retain the default policy.
-  const fakeOrigin = options.fakeIpOrigin
-  const resolveFake = fakeOrigin
-    ? createResolver([], undefined, new URL(fakeOrigin).hostname)
-    : undefined
+  const resolve = createResolver(allowedHosts, options.reservedHost, options.channel)
+  const policy = options.channel?.policy
   return {
     resolve: (host, signal) => bounded(signal, (active) => resolve(host, active)),
     request: (source, options) =>
@@ -120,8 +117,7 @@ export function createNetwork(
           throw new NetworkError('Invalid request')
         const headers = requestHeaders(url, options)
         const name = hostname(url.hostname)
-        const resolver = secure && resolveFake && url.origin === fakeOrigin ? resolveFake : resolve
-        const pin = await resolver(name, signal)
+        const pin = await resolve(name, signal)
         signal.throwIfAborted()
         // A fresh connection to the approved IP avoids a second lookup and pooled sockets.
         // HTTP routing, SNI and certificate verification still use the original authority.
@@ -137,20 +133,50 @@ export function createNetwork(
           signal,
           servername: isIP(name) ? '' : name,
           rejectUnauthorized: true,
+          ...(policy?.caPem ? { ca: policy.caPem } : {}),
           checkServerIdentity: (_, cert) => checkServerIdentity(name, cert),
           maxHeaderSize: 16_384,
         }
-        return new Promise<Response>((accept, reject) => {
-          const request = transport.request(settings, (response) => {
-            void readResponse(response, Math.min(maxBytes, maxBody)).then(accept, reject)
+        const tunnel = policy?.proxyUrl
+          ? await openTunnel(
+              policy.proxyUrl,
+              pin.address,
+              Number(settings.port),
+              signal,
+              allowedHosts,
+              !!policy.allowPrivate,
+            )
+          : undefined
+        try {
+          if (tunnel) {
+            signal.throwIfAborted()
+            delete settings.agent
+            settings.createConnection = () =>
+              secure
+                ? connectTls({
+                    socket: tunnel,
+                    host: name,
+                    servername: settings.servername,
+                    ca: settings.ca,
+                    rejectUnauthorized: true,
+                    checkServerIdentity: (_, cert) => checkServerIdentity(name, cert),
+                  })
+                : tunnel
+          }
+          return await new Promise<Response>((accept, reject) => {
+            const request = transport.request(settings, (response) => {
+              void readResponse(response, Math.min(maxBytes, maxBody)).then(accept, reject)
+            })
+            request.on('error', reject)
+            request.once('upgrade', (_response, socket) => {
+              socket.destroy()
+              reject(new NetworkError('Unexpected protocol upgrade'))
+            })
+            request.end(body)
           })
-          request.on('error', reject)
-          request.once('upgrade', (_response, socket) => {
-            socket.destroy()
-            reject(new NetworkError('Unexpected protocol upgrade'))
-          })
-          request.end(body)
-        })
+        } finally {
+          tunnel?.destroy()
+        }
       }),
   }
 }

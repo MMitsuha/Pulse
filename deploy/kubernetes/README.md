@@ -20,10 +20,9 @@ export PULSE_IMAGE=registry.example.org/pulse:local-build
 export PULSE_LAN_HOST=pulse.internal.example.org
 export PULSE_PUBLIC_HOST=pulse.example.org
 export PULSE_ISSUER=example-issuer
-export PULSE_TELEGRAM_FAKE_IP=false
 ```
 
-只有当受信网关为 Telegram 官方 API 返回 198.18.0.0/15 地址时，才将 `PULSE_TELEGRAM_FAKE_IP` 设为 `true`。此设置不影响监控和其他通知渠道。详见[通知渠道说明](../../docs/channels.md)。
+通知网络权限在控制台的「通知 → 编辑渠道 → 高级设置」中按渠道保存。使用 Fake-IP 网关时，只给需要的渠道开启「允许所有保留地址」。详见[通知渠道说明](../../docs/channels.md)。
 
 在构建机生成镜像，再通过受信通道把镜像包传到指定节点。以下示例使用 amd64。
 

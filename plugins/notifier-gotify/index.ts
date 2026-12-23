@@ -12,6 +12,7 @@ const schema = z.strictObject({
 
 export const gotify = defineNotifier({
   id: 'gotify',
+  networkTarget: { type: 'url', field: 'server' },
   name: 'Gotify',
   capabilities: ['text', 'markdown'],
   fields: [

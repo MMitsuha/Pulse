@@ -32,7 +32,10 @@ export function fieldDefault(field: Field, values: Config) {
   return value === rule.equals ? rule.value : field.default
 }
 export type Capability = 'text' | 'markdown' | 'rich' | 'buttons' | 'update'
+export type NotificationTarget =
+  { type: 'origin'; origin: string } | { type: 'url' | 'smtp'; field: string }
 export interface ProviderInfo {
+  networkTarget?: NotificationTarget
   id: string
   name: string
   fields: Field[]

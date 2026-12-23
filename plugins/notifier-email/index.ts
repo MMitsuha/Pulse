@@ -68,6 +68,7 @@ function smtpError(error: unknown) {
 
 export const email = defineNotifier({
   id: 'email',
+  networkTarget: { type: 'smtp', field: 'host' },
   name: 'Email (SMTP)',
   capabilities: ['text'],
   fields: [
@@ -103,9 +104,11 @@ export const email = defineNotifier({
     if (isIP(pin.address) !== pin.family) throw new DeliveryError('Invalid resolved SMTP address')
     // Supply an already connected socket. Nodemailer must neither resolve the hostname
     // again nor fall back to another address if this connection fails.
-    const socket = connect({ host: pin.address, family: pin.family, port })
+    const socket = network.tunnel
+      ? await network.tunnel(pin.address, port, signal)
+      : connect({ host: pin.address, family: pin.family, port })
     try {
-      await once(socket, 'connect', { signal })
+      if (!network.tunnel) await once(socket, 'connect', { signal })
       signal.throwIfAborted()
       const options: SMTPTransport.Options & { forceAuth: boolean } = {
         connection: socket,
@@ -116,6 +119,7 @@ export const email = defineNotifier({
         tls: {
           minVersion: 'TLSv1.2',
           rejectUnauthorized: true,
+          ...(network.caPem ? { ca: network.caPem } : {}),
           servername: isIP(host) ? undefined : host,
           checkServerIdentity: (_name, cert) => checkServerIdentity(host, cert),
         },

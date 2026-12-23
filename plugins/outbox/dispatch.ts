@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
-import { definePlugin, DeliveryError, worker, type Config } from '@pulse/sdk'
+import { openChannel } from '@pulse/server'
+import { definePlugin, DeliveryError, worker } from '@pulse/sdk'
 import { readyParts, confirm } from './sources'
 import { insert, summarize, type DeliveryRow, type Part } from './store'
 
@@ -50,12 +51,12 @@ export function createDispatcher(ctx: Context, concurrency: number) {
       const provider = providers.notifiers.get(channel.provider)
       if (!provider) throw new DeliveryError('Notification plugin unavailable')
       reloading = provider.lifecycle
-      const config = vault.open<Config>(channel.config, 'channel:' + row.channel_id)
+      const { config, network: policy } = openChannel(vault, row.channel_id, channel.config)
       const content = summarize(parts)
       if (!provider.capabilities.includes(content.format)) content.format = 'text'
       const signal = AbortSignal.any([lifecycle, AbortSignal.timeout(20000)])
       signal.throwIfAborted()
-      const network = notifierNetwork(channel.provider)
+      const network = notifierNetwork(provider, config, policy)
       await provider.send({ config, network, signal, message: { ...content, idempotencyKey: row.id } })
     } catch (error) {
       const reason = error instanceof DeliveryError ? error.message.slice(0, 300) : 'Delivery failed'

@@ -14,6 +14,7 @@ const schema = z.strictObject({
 
 export const dingtalk = defineNotifier({
   id: 'dingtalk',
+  networkTarget: { type: 'url', field: 'url' },
   name: 'DingTalk / 钉钉',
   capabilities: ['text', 'markdown'],
   fields: [robotUrl, signingKey],

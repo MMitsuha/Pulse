@@ -12,6 +12,7 @@ const schema = z.strictObject({
 
 export const wecom = defineNotifier({
   id: 'wecom',
+  networkTarget: { type: 'url', field: 'url' },
   name: 'WeCom / 企业微信',
   capabilities: ['text', 'markdown'],
   fields: [robotUrl],

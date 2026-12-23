@@ -12,6 +12,7 @@ const schema = z.strictObject({
 
 export const bark = defineNotifier({
   id: 'bark',
+  networkTarget: { type: 'url', field: 'server' },
   name: 'Bark',
   capabilities: ['text'],
   fields: [serverField(defaultServer), field('deviceKey', 'Device key', '设备密钥', { type: 'secret' })],

@@ -274,3 +274,41 @@ it('never opens a socket after an address is rejected or a delivery is cancelled
   await expect(server.send(controller.signal)).rejects.toThrow(/cancel|abort/i)
   expect(server.commands).toHaveLength(0)
 })
+
+it.each([true, false])(
+  'uses the selected channel CA and a CONNECT tunnel for SMTP (implicit TLS %s)',
+  async (secure) => {
+    const { createServer: proxyServer } = await import('node:http')
+    const { connect } = await import('node:net')
+    const { listen } = await import('../providers/fixtures')
+    const { openTunnel } = await import('../../packages/server/src/network/tunnel')
+    const server = await fixture(secure, 'accept', false)
+    const proxy = proxyServer()
+    let requested = ''
+    proxy.on('connect', (req, stream) => {
+      requested = req.url!
+      const upstream = connect(server.config.port, '127.0.0.1', () => {
+        if (secure) stream.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+        else
+          upstream.once('data', (greeting) =>
+            stream.write(
+              Buffer.concat([Buffer.from('HTTP/1.1 200 Connection Established\r\n\r\n'), greeting]),
+            ),
+          )
+        stream.pipe(upstream)
+        if (secure) upstream.pipe(stream)
+        else upstream.once('data', () => upstream.pipe(stream))
+      })
+      upstream.on('error', () => stream.destroy())
+      stream.on('close', () => upstream.destroy())
+    })
+    const proxyUrl = 'http://127.0.0.1:' + (await listen(proxy))
+    server.network.tunnel = (address, port, signal) =>
+      openTunnel(proxyUrl, address, port, signal, [], true)
+    Object.assign(server.network, { caPem: identity.cert })
+    await server.send()
+    expect(requested).toBe('127.0.0.1:' + server.config.port)
+    expect(server.receipts).toHaveLength(1)
+    expect(server.names).toEqual([configs.email.host])
+  },
+)

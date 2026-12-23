@@ -58,6 +58,12 @@ Token 的权限是所属用户角色与勾选范围的交集。可选范围有 `
 
 `rules`、`policies`、`channels`、`templates` 和 `status-pages` 使用 POST 集合路径创建，PUT 或 DELETE 带 ID 的资源路径更新或删除。测试渠道和重发返回队列记录 ID，实际送达状态从投递记录读取。配置表单更新时默认保留未重填的敏感值，清空可选密钥使用 `clearSecrets` 数组，更换地址需重新提供或清除关联凭据。
 
+## 渠道网络设置
+
+管理员可在 `POST /channels` 和 `PUT /channels/:id` 的请求体中传入独立于 `config` 的 `network` 对象。例如，仅开启该渠道的 Fake-IP 时使用 `"network": {"allowFakeIp": true}`。支持布尔字段 `allowPrivate`、`allowFakeIp`、`allowReserved` 和可选的 `proxyUrl`、`caPem` 字符串。控制台的「允许所有保留地址」同时读写这三个布尔值，旧客户端仍可分别提交。新增时默认关闭所有额外许可。目标不变时，更新会保留未传入的字段。传入 `null` 可清除代理或 CA。更换目标来源或 SMTP 主机、端口时，未重新指定的网络设置会重置。
+
+管理员读取时只会看到三个开关与 `hasProxy`、`hasCa` 标记，其他角色和令牌不会得到网络设置。详见[渠道高级设置](channels.md#高级设置)。
+
 ## 批量维护
 
 `POST /api/monitors/bulk` 需要 `monitors:write`，每次接受 1 至 300 个监控 ID。一次请求用同一事务、同一时间基准，重复 ID 仅处理一次。返回 `{"affected":2}` 表示两个监控发生变更。该操作不修改探测目标或凭据。
@@ -130,7 +136,7 @@ curl --fail -H "Authorization: Bearer $PULSE_TOKEN" \
 }
 ```
 
-控制台保存会检查会话、角色和同源请求，无须重复勾选授权。使用 API Token 创建或更新监控时需要 monitors:write 范围并传入 `authorized: true`。只有管理员会话可变更内网许可 `allowPrivate`、保留地址许可 `allowReserved`，或调整启用了任一许可的探测目标。两个字段独立，均默认关闭。心跳任务不支持开启。
+控制台保存会检查会话、角色和同源请求，无须重复勾选授权。使用 API Token 创建或更新监控时需要 monitors:write 范围并传入 `authorized: true`。只有管理员会话可变更内网许可 `allowPrivate`、保留地址许可 `allowReserved`，或调整启用了任一许可的探测目标。API 保留这两个独立字段以兼容旧客户端。控制台的「允许所有保留地址」统一读写两项，默认关闭。心跳任务不支持开启。
 
 心跳监控使用 `provider: "heartbeat"`。创建时返回 `pushKey`，请即刻安全保存。在任务成功后向 `/api/push/<pushKey>` 发送 POST 请求即可。不要将完整上报地址写到代理日志或监控名中。
 

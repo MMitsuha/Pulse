@@ -34,7 +34,7 @@ docker compose up -d
 
 Open **[http://127.0.0.1:3001](http://127.0.0.1:3001)** and create the first administrator account. The first launch builds the image from source. Use `docker compose ps` to check readiness.
 
-**Try a local check.** Go to **Monitors → Add monitor**, choose HTTP / HTTPS, and enter `http://127.0.0.1:3001/healthz`. As an administrator, enable **Allow private addresses** for this monitor and save. Pulse will check its own health endpoint from inside the container.
+**Try a local check.** Go to **Monitors → Add monitor**, choose HTTP / HTTPS, and enter `http://127.0.0.1:3001/healthz`. As an administrator, enable **Allow all reserved addresses** for this monitor and save. Pulse will check its own health endpoint from inside the container.
 
 > [!IMPORTANT]
 > Only monitor services you own or have permission to check. The default port binds to loopback. [Configure HTTPS and a setup code](docs/deployment.md) before exposing the console. Back up the database and instance master key before upgrades.

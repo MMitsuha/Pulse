@@ -55,12 +55,15 @@ export const managementPlugin = definePlugin({
       })),
       notifiers:
         user!.role === 'admin'
-          ? [...providers.notifiers.values()].map(({ id, name, fields, capabilities }) => ({
-              id,
-              name,
-              fields,
-              capabilities,
-            }))
+          ? [...providers.notifiers.values()].map(
+              ({ id, name, fields, capabilities, networkTarget }) => ({
+                networkTarget,
+                id,
+                name,
+                fields,
+                capabilities,
+              }),
+            )
           : [],
     }))
   },

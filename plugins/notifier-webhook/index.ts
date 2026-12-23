@@ -8,6 +8,7 @@ const schema = z.strictObject({ url: httpUrl, token: optionalToken })
 
 export const webhook = defineNotifier({
   id: 'webhook',
+  networkTarget: { type: 'url', field: 'url' },
   name: 'Webhook',
   capabilities: ['text', 'markdown'],
   fields: [robotUrl, field('token', 'Bearer token', 'Bearer 令牌', { type: 'secret', required: false })],

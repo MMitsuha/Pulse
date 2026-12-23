@@ -16,6 +16,7 @@ const schema = z.strictObject({
 
 export const feishu = defineNotifier({
   id: 'feishu',
+  networkTarget: { type: 'url', field: 'url' },
   name: 'Feishu / 飞书',
   capabilities: ['text'],
   fields: [robotUrl, signingKey],

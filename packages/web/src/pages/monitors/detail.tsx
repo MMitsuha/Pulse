@@ -8,6 +8,7 @@ import { useI18n } from '../../lib/i18n'
 import { number } from '../../lib/utils'
 import { Failure, Loading, PageTabs, Modal, FormActions } from '../../components/common'
 import { Button } from '../../components/ui/button'
+import { hasAddressAccess } from '../../components/reserved-addresses'
 import { Timeline } from './timeline'
 import { messages, State } from '../../components/monitor-status'
 import { Metrics } from '../../components/metrics'
@@ -40,12 +41,8 @@ function Configuration({ m }: { m: Monitor }) {
     ...(m.provider !== 'heartbeat'
       ? [
           [
-            t('允许内网地址', 'Allow private addresses'),
-            m.allowPrivate ? t('开启', 'On') : t('关闭', 'Off'),
-          ],
-          [
-            t('允许保留地址', 'Allow reserved addresses'),
-            m.allowReserved ? t('开启', 'On') : t('关闭', 'Off'),
+            t('允许所有保留地址', 'Allow all reserved addresses'),
+            hasAddressAccess(m) ? t('开启', 'On') : t('关闭', 'Off'),
           ],
         ]
       : []),
@@ -148,19 +145,12 @@ export function MonitorDetail() {
                 · <span>{messages(m.message, lang)}</span>
               </>
             )}
-            {!m.allowPrivate && m.message === 'Local destination not allowed' && (
+            {((!m.allowPrivate && m.message === 'Local destination not allowed') ||
+              (!m.allowReserved && m.message === 'Reserved address blocked')) && (
               <span className="mt-1 block">
                 {t(
-                  '可在「编辑监控」中开启「允许内网地址」。',
-                  'An admin can enable “Allow private addresses” in Edit monitor.',
-                )}
-              </span>
-            )}
-            {!m.allowReserved && m.message === 'Reserved address blocked' && (
-              <span className="mt-1 block">
-                {t(
-                  '使用 Fake-IP 时，可在「编辑监控」中开启「允许保留地址」。',
-                  'For Fake-IP, enable “Allow reserved addresses” in Edit monitor.',
+                  '管理员可在「编辑监控」中开启「允许所有保留地址」。',
+                  'An admin can enable “Allow all reserved addresses” in Edit monitor.',
                 )}
               </span>
             )}

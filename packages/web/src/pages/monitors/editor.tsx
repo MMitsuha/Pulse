@@ -12,6 +12,7 @@ import type {
 } from '@pulse/types'
 import { useI18n } from '../../lib/i18n'
 import { ApiError, request, invalidate, useProviders, useData, useUser } from '../../lib/api'
+import { ReservedAddresses, hasAddressAccess } from '../../components/reserved-addresses'
 import { localDate } from '../../lib/utils'
 import {
   Field,
@@ -148,39 +149,6 @@ export function MonitorEditor({ monitor, onClose }: { monitor?: Monitor; onClose
     </Modal>
   )
 }
-function AddressSwitch({
-  label,
-  checked,
-  set,
-  admin,
-}: {
-  label: string
-  checked: boolean
-  set: (value: boolean) => void
-  admin: boolean
-}) {
-  const { t } = useI18n()
-  return (
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      className="row group min-h-7 whitespace-nowrap text-[13px] font-medium disabled:opacity-60"
-      title={!admin ? t('仅管理员可修改', 'Only admins can change this setting') : undefined}
-      disabled={!admin}
-      onClick={() => set(!checked)}
-    >
-      <span
-        className="flex h-[18px] w-8 shrink-0 items-center rounded-full bg-neutral-400 p-[2px] group-aria-checked:bg-primary dark:bg-neutral-600 dark:group-aria-checked:bg-primary"
-        aria-hidden="true"
-      >
-        <span className="size-3.5 rounded-full bg-white shadow-xs group-aria-checked:translate-x-3.5" />
-      </span>
-      {label}
-    </button>
-  )
-}
-
 function Editor({
   providers,
   monitor,
@@ -193,8 +161,7 @@ function Editor({
   const { t } = useI18n()
   const [key, setKey] = useState('')
   const admin = useUser().role === 'admin'
-  const [allowReserved, setAllowReserved] = useState(monitor?.allowReserved ?? false)
-  const [allowPrivate, setAllowPrivate] = useState(monitor?.allowPrivate ?? false)
+  const [allowAll, setAllowAll] = useState(() => hasAddressAccess(monitor))
   const policies = useData<NotificationPolicy[]>('/policies')
   const [type, setType] = useState(monitor?.provider ?? providers[0].id)
   const provider = providers.find((p) => p.id === type)
@@ -211,8 +178,8 @@ function Editor({
       const body = {
         name: String(form.get('name')),
         provider: type,
-        allowPrivate,
-        allowReserved,
+        allowPrivate: admin ? allowAll : (monitor?.allowPrivate ?? false),
+        allowReserved: admin ? allowAll : (monitor?.allowReserved ?? false),
         config: fieldValues(provider.fields, config),
         clearSecrets: clear,
         group: String(form.get('group') ?? ''),
@@ -281,8 +248,7 @@ function Editor({
                 onChange={(e) => {
                   const p = providers.find((p) => p.id === e.target.value)!
                   setType(p.id)
-                  setAllowPrivate(false)
-                  setAllowReserved(false)
+                  setAllowAll(false)
                   setConfig(fieldDefaults(p.fields))
                 }}
               >
@@ -294,7 +260,7 @@ function Editor({
               </select>
             </Field>
           </div>
-          <fieldset className="min-w-0" disabled={!admin && (allowPrivate || allowReserved)}>
+          <fieldset className="min-w-0" disabled={!admin && allowAll}>
             <SchemaForm
               key={type}
               fields={provider.fields}
@@ -305,20 +271,12 @@ function Editor({
               onClear={setClear}
               control={
                 provider.fields.some((f) => f.target) && (
-                  <div className="row flex-wrap gap-x-5 gap-y-1">
-                    <AddressSwitch
-                      label={t('允许内网地址', 'Allow private addresses')}
-                      checked={allowPrivate}
-                      set={setAllowPrivate}
-                      admin={admin}
-                    />
-                    <AddressSwitch
-                      label={t('允许保留地址', 'Allow reserved addresses')}
-                      checked={allowReserved}
-                      set={setAllowReserved}
-                      admin={admin}
-                    />
-                  </div>
+                  <ReservedAddresses
+                    checked={allowAll}
+                    onChange={setAllowAll}
+                    disabled={!admin}
+                    compact
+                  />
                 )
               }
             />

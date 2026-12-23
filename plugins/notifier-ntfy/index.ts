@@ -15,6 +15,7 @@ const schema = z.strictObject({
 
 export const ntfy = defineNotifier({
   id: 'ntfy',
+  networkTarget: { type: 'url', field: 'server' },
   name: 'ntfy',
   capabilities: ['text', 'markdown'],
   fields: [

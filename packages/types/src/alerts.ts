@@ -92,14 +92,31 @@ export const ruleSchema = z.object({
   delaySec: seconds.default(0),
 })
 export type AlertRule = z.infer<typeof ruleSchema> & { id: string }
+export const channelNetworkSchema = z.strictObject({
+  allowPrivate: z.boolean().optional(),
+  allowFakeIp: z.boolean().optional(),
+  allowReserved: z.boolean().optional(),
+  proxyUrl: z.string().trim().min(1).max(4096).nullable().optional(),
+  caPem: z.string().trim().min(1).max(32768).nullable().optional(),
+})
+export type ChannelNetwork = z.infer<typeof channelNetworkSchema>
+export interface ChannelNetworkView {
+  allowPrivate: boolean
+  allowFakeIp: boolean
+  allowReserved: boolean
+  hasProxy: boolean
+  hasCa: boolean
+}
 export const channelSchema = z.object({
   name,
   provider: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
   enabled: z.boolean().default(true),
   config: z.record(z.string(), z.unknown()).default({}),
   clearSecrets: z.array(z.string().max(64)).max(30).default([]),
+  network: channelNetworkSchema.optional(),
 })
 export interface NotificationChannel {
+  network?: ChannelNetworkView
   id: string
   name: string
   provider: string

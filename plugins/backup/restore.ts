@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { Problem, type Database, type ProviderRegistry, type Vault } from '@pulse/sdk'
-import { digest, secret } from '@pulse/server'
+import { digest, secret, sealChannel } from '@pulse/server'
 import type { Snapshot } from './snapshot'
 
 // All other operational tables have cascading foreign keys to these roots.
@@ -35,10 +35,10 @@ export async function restoreSnapshot(
         throw new Problem(409, 'backup_target_not_empty')
     }
     const now = Date.now()
-    for (const { id, name, provider, enabled, config } of data.channels) {
+    for (const { id, name, provider, enabled, config, network } of data.channels) {
       await q.run(
         'INSERT INTO notification_channels(id,name,provider,enabled,config,created_at) VALUES(?,?,?,?,?,?)',
-        [id, name, provider, +enabled, vault.seal(config, 'channel:' + id), now],
+        [id, name, provider, +enabled, sealChannel(vault, id, config, network), now],
       )
     }
     for (const { id, name, title, body, format } of data.templates) {

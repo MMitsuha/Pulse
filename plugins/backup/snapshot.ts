@@ -18,7 +18,7 @@ import {
   type Maintenance,
   type TemplateVars,
 } from '@pulse/types'
-import { publicLogo, render } from '@pulse/server'
+import { publicLogo, render, openChannel, validateChannelNetwork } from '@pulse/server'
 
 const id = z.string().uuid()
 const plugin = z.strictObject({
@@ -114,7 +114,7 @@ export async function readSnapshot(db: Database, vault: Vault) {
           name,
           provider,
           enabled: !!enabled,
-          config: vault.open(config, 'channel:' + id),
+          ...openChannel(vault, id, config),
         })),
         templates,
         policies: policies.map(({ id, name, definition }) => ({ ...JSON.parse(definition), id, name })),
@@ -237,6 +237,7 @@ export function validateSnapshot(
         const provider = providers.notifiers.get(channel.provider)
         if (!provider) throw unavailable
         channel.config = provider.validate(channel.config)
+        validateChannelNetwork(provider, channel.config, channel.network)
       }
     }
     for (const page of data.pages) page.logo = publicLogo(page.logo)

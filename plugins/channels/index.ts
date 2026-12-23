@@ -7,9 +7,15 @@ import {
   publicConfig,
   Problem,
   requireValue,
-  type Config,
   type Query,
 } from '@pulse/sdk'
+import {
+  openChannel,
+  sealChannel,
+  validateChannelNetwork,
+  presentNetwork,
+  channelTarget,
+} from '@pulse/server'
 import { channelSchema, type NotificationPolicy } from '@pulse/types'
 
 interface Row {
@@ -28,7 +34,7 @@ export const channelsPlugin = definePlugin({
   fields: [],
   apply(ctx) {
     const { api, db, vault, bus, providers, outbox } = ctx
-    const decode = (row: Row) => vault.open<Config>(row.config, 'channel:' + row.id)
+    const decode = (row: Row) => openChannel(vault, row.id, row.config)
     async function lockChannel(q: Query, id: string) {
       const lock = db.dialect === 'postgres' ? ' FOR UPDATE' : ''
       return requireValue(
@@ -36,13 +42,14 @@ export const channelsPlugin = definePlugin({
       )
     }
     async function save(body: unknown, existing?: string) {
-      const { provider, config, clearSecrets, name, enabled } = channelSchema.parse(body)
+      const { provider, config, clearSecrets, name, enabled, network } = channelSchema.parse(body)
       const plugin = requireValue(providers.notifiers.get(provider), 'provider_unavailable')
       const id = existing ?? randomUUID()
       await db.tx(async (q) => {
         const row = existing ? await lockChannel(q, id) : undefined
         if (row?.provider && row.provider !== provider) throw new Problem(409, 'provider_immutable')
-        const prior = row ? decode(row) : {}
+        const previous = row ? decode(row) : undefined
+        const prior = previous?.config ?? {}
         for (const key of clearSecrets)
           if (plugin.fields.some((f) => f.key === key && isSensitive(f) && !f.destination))
             delete prior[key]
@@ -54,7 +61,13 @@ export const channelsPlugin = definePlugin({
           throw new Problem(400, 'invalid_notifier_config')
         }
         guardDestination(plugin.fields, prior, config, normalized)
-        const encrypted = vault.seal(normalized, 'channel:' + id)
+        const changed =
+          previous &&
+          JSON.stringify(channelTarget(plugin, prior)) !==
+            JSON.stringify(channelTarget(plugin, normalized))
+        const policy = { ...(changed ? {} : previous?.network), ...network }
+        validateChannelNetwork(plugin, normalized, policy)
+        const encrypted = sealChannel(vault, id, normalized, policy)
         if (existing)
           await q.run('UPDATE notification_channels SET name=?,enabled=?,config=? WHERE id=?', [
             name,
@@ -75,13 +88,15 @@ export const channelsPlugin = definePlugin({
       const rows = await db.all<Row>('SELECT * FROM notification_channels ORDER BY created_at')
       return rows.map((row) => {
         const fields = providers.notifiers.get(row.provider)?.fields ?? []
-        const config = user?.role === 'admin' && !user.scopes ? decode(row) : {}
+        const stored = user?.role === 'admin' && !user.scopes ? decode(row) : undefined
+        const config = stored?.config ?? {}
         return {
           id: row.id,
           name: row.name,
           provider: row.provider,
           enabled: !!row.enabled,
           config: publicConfig(fields, config),
+          ...(stored ? { network: presentNetwork(stored.network) } : {}),
           configuredSecrets: fields
             .filter((f) => isSensitive(f) && config[f.key] != null)
             .map((f) => f.key),

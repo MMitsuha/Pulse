@@ -18,6 +18,7 @@ import { Input } from '../../components/ui/input'
 import { Button } from '../../components/ui/button'
 import { DeleteItem } from '../../components/confirm'
 import { SchemaForm, fieldValues, fieldDefaults } from '../../components/schema-form'
+import { NetworkSettings, networkDraft, networkValues, validNetwork } from './network'
 
 function ChannelEditor({
   item,
@@ -33,6 +34,7 @@ function ChannelEditor({
     providers.find((p) => p.id === item?.provider) ?? providers[0],
   )
   const [config, setConfig] = useState<Config>(() => fieldDefaults(provider?.fields ?? [], item?.config))
+  const [network, setNetwork] = useState(() => networkDraft(item?.network))
   const [clear, setClear] = useState<string[]>([])
   const [enabled, setEnabled] = useState(item?.enabled ?? true)
   const save = useMutation({
@@ -43,6 +45,7 @@ function ChannelEditor({
         enabled,
         config: fieldValues(provider.fields, config),
         clearSecrets: clear,
+        network: provider.networkTarget ? networkValues(network) : undefined,
       }),
     onSuccess: async () => {
       await invalidate('/channels')
@@ -54,6 +57,7 @@ function ChannelEditor({
       title={item ? t('编辑渠道', 'Edit channel') : t('添加通知渠道', 'Add notification channel')}
       onClose={close}
       wide
+      fixedActions={!!provider && (!item || provider.id === item.provider)}
     >
       {!provider || (item && provider.id !== item.provider) ? (
         <p>{t('请先启用对应的通知插件。', 'Enable the corresponding notification plugin first.')}</p>
@@ -61,77 +65,99 @@ function ChannelEditor({
         <form
           onSubmit={(e) => {
             e.preventDefault()
+            if (save.isPending || !validNetwork(network)) return
             save.mutate(String(new FormData(e.currentTarget).get('name')))
           }}
-          className="stack"
+          className="flex min-h-0 flex-col"
         >
-          <div className="grid-fields">
-            <Field label={t('渠道名称', 'Channel name')}>
-              <Input
-                name="name"
-                required
-                maxLength={120}
-                autoFocus
-                defaultValue={item?.name}
-                placeholder={t('例如，值班组', 'e.g. On-call team')}
-              />
-            </Field>
-            <Field label={t('渠道类型', 'Channel type')}>
-              <select
-                disabled={!!item}
-                value={provider.id}
-                className="control"
-                onChange={(e) => {
-                  const next = providers.find((p) => p.id === e.target.value)!
-                  setProvider(next)
-                  setConfig(fieldDefaults(next.fields))
-                }}
-              >
-                {providers.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
-            </Field>
-          </div>
-          <div className="row flex-wrap">
-            {provider.capabilities?.map((c) => (
-              <span className="chip" key={c}>
-                {
+          <div className="stack min-h-0 overflow-y-auto overscroll-contain p-4 sm:px-5">
+            <div className="grid-fields">
+              <Field label={t('渠道名称', 'Channel name')}>
+                <Input
+                  name="name"
+                  required
+                  maxLength={120}
+                  autoFocus
+                  defaultValue={item?.name}
+                  placeholder={t('例如，值班组', 'e.g. On-call team')}
+                />
+              </Field>
+              <Field label={t('渠道类型', 'Channel type')}>
+                <select
+                  disabled={!!item}
+                  value={provider.id}
+                  className="control"
+                  onChange={(e) => {
+                    const next = providers.find((p) => p.id === e.target.value)!
+                    setNetwork(networkDraft())
+                    setClear([])
+                    save.reset()
+                    setProvider(next)
+                    setConfig(fieldDefaults(next.fields))
+                  }}
+                >
+                  {providers.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </Field>
+            </div>
+            <div className="row flex-wrap">
+              {provider.capabilities?.map((c) => (
+                <span className="chip" key={c}>
                   {
-                    text: t('纯文本', 'Text'),
-                    markdown: 'Markdown',
-                    rich: t('富文本', 'Rich text'),
-                    buttons: t('交互按钮', 'Buttons'),
-                    update: t('消息更新', 'Updates'),
-                  }[c]
-                }
-              </span>
-            ))}
+                    {
+                      text: t('纯文本', 'Text'),
+                      markdown: 'Markdown',
+                      rich: t('富文本', 'Rich text'),
+                      buttons: t('交互按钮', 'Buttons'),
+                      update: t('消息更新', 'Updates'),
+                    }[c]
+                  }
+                </span>
+              ))}
+            </div>
+            <SchemaForm
+              key={provider.id}
+              fields={provider.fields}
+              values={config}
+              set={(next) => {
+                if (item && provider.fields.some((f) => f.destination && next[f.key] !== config[f.key]))
+                  setNetwork(networkDraft())
+                setConfig(next)
+              }}
+              stored={item?.configuredSecrets}
+              clear={clear}
+              onClear={setClear}
+            />
+            <CheckBox checked={enabled} onChange={setEnabled}>
+              {t('启用此渠道', 'Enable this channel')}
+            </CheckBox>
+            {item && (
+              <p className="subtle">
+                {t(
+                  '密钥留空保留原值。更换服务器后，请重新核对密钥和网络设置。',
+                  'Leave secrets blank to keep them. Review credentials and network settings after changing servers.',
+                )}
+              </p>
+            )}
+            {provider.networkTarget && (
+              <NetworkSettings key={'network-' + provider.id} draft={network} set={setNetwork} />
+            )}
           </div>
-          <SchemaForm
-            key={provider.id}
-            fields={provider.fields}
-            values={config}
-            set={setConfig}
-            stored={item?.configuredSecrets}
-            clear={clear}
-            onClear={setClear}
-          />
-          <CheckBox checked={enabled} onChange={setEnabled}>
-            {t('启用此渠道', 'Enable this channel')}
-          </CheckBox>
-          {item && (
-            <p className="subtle">
-              {t(
-                '已保存的密钥不会显示。更换服务器时，请重新输入或清除密钥。',
-                'Saved secrets stay hidden. Re-enter or clear credentials when changing the server.',
-              )}
-            </p>
+          {save.error && (
+            <div className="px-4 pb-3 sm:px-5">
+              <Failure error={save.error} />
+            </div>
           )}
-          <Failure error={save.error} />
-          <FormActions onClose={close} pending={save.isPending} />
+          <FormActions
+            className="mt-0 shrink-0 px-4 py-3 sm:px-5"
+            onClose={close}
+            pending={save.isPending}
+            disabled={!validNetwork(network)}
+          />
         </form>
       )}
     </Modal>
