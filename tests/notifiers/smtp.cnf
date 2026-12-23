@@ -1,0 +1,11 @@
+# No default_keyfile. OpenSSL writes both temporary PEM blocks to stdout.
+[req]
+prompt = no
+distinguished_name = subject
+x509_extensions = extensions
+
+[subject]
+CN = smtp.example.test
+
+[extensions]
+subjectAltName = DNS:smtp.example.test

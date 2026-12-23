@@ -1,0 +1,69 @@
+name: Pulse CI
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: ephemeral_ci_fixture
+          POSTGRES_DB: pulse_test
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres -d pulse_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 12
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.23.0
+          package-manager-cache: false
+      - name: Install locked workspace
+        run: corepack pnpm install --frozen-lockfile
+      - name: Lint
+        run: corepack pnpm lint
+      - name: Check types, SQLite, PostgreSQL and production bundles
+        env:
+          PULSE_TEST_POSTGRES: postgresql://postgres:ephemeral_ci_fixture@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/pulse_test
+        run: corepack pnpm verify
+      - name: Browser workflows
+        run: |
+          corepack pnpm exec playwright install --with-deps chromium --only-shell
+          corepack pnpm test:browser
+      - name: Local scheduler benchmark
+        run: corepack pnpm bench:local
+
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: pulse-acceptance-ci
+      PULSE_PORT: '43871'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24.23.0
+          package-manager-cache: false
+      - name: Start self-hosted instance
+        run: docker compose up --build --detach --wait --wait-timeout 90
+      - name: Verify initialization and graceful restart
+        run: node scripts/docker-smoke.mjs
+      - name: Remove ephemeral project
+        if: always()
+        run: docker compose down --volumes

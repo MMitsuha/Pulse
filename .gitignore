@@ -1,0 +1,16 @@
+node_modules/
+dist/
+coverage/
+data/
+*.db
+*.db-*
+*.sqlite*
+.env*
+!.env.example
+*.tsbuildinfo
+.pnpm-store/
+.DS_Store
+test-results/
+playwright-report/
+.vite/
+*.log

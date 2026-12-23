@@ -1,0 +1,15 @@
+{
+  "name": "@pulse/app",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": "./src/index.ts",
+  "dependencies": {
+    "@pulse/sdk": "workspace:*",
+    "@pulse/types": "workspace:*",
+    "@pulse/core": "workspace:*",
+    "@pulse/server": "workspace:*",
+    "@pulse/plugins": "workspace:*",
+    "cordis": "4.0.0-rc.16"
+  }
+}

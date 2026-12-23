@@ -1,0 +1,36 @@
+{
+  "name": "@pulse/web",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "exports": "./src/main.tsx",
+  "dependencies": {
+    "@fontsource-variable/geist": "5.3.1",
+    "@pulse/types": "workspace:*",
+    "@tanstack/react-query": "5.108.9",
+    "@tanstack/react-router": "1.171.0",
+    "class-variance-authority": "0.7.1",
+    "clsx": "2.1.1",
+    "echarts": "6.1.0",
+    "lucide-react": "1.95.0",
+    "pinyin-pro": "3.29.5",
+    "radix-ui": "1.9.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "tailwind-merge": "3.7.3",
+    "tw-animate-css": "1.5.0",
+    "zod": "4.6.7"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "4.3.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "5.2.0",
+    "tailwindcss": "4.3.5",
+    "vite": "7.3.8"
+  }
+}

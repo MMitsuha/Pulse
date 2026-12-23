@@ -1,0 +1,65 @@
+import { test, expect } from '@playwright/test'
+import { fixture, credentials } from '../helpers/app'
+
+test('an admin can grant and revoke private access from the form without a server allow-list', async ({
+  page,
+}, testInfo) => {
+  const f = await fixture()
+  try {
+    await page.request.post(f.base + '/api/setup', { data: credentials })
+    await page.goto(f.base + '/monitors')
+    await page.getByRole('button', { name: '添加监控' }).click()
+    const dialog = page.getByRole('dialog')
+    const toggle = dialog.getByRole('switch', { name: '允许内网地址' })
+    const reserved = dialog.getByRole('switch', { name: '允许保留地址' })
+    await expect(reserved).toHaveAttribute('aria-checked', 'false')
+    await reserved.click()
+    await expect(reserved).toHaveAttribute('aria-checked', 'true')
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await toggle.click()
+    await dialog.getByLabel('监控类型').selectOption('heartbeat')
+    await expect(toggle).toHaveCount(0)
+    await expect(reserved).toHaveCount(0)
+    await dialog.getByLabel('监控类型').selectOption('http')
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    await expect(reserved).toHaveAttribute('aria-checked', 'false')
+    await reserved.click()
+    await dialog.getByLabel('监控名称').fill('Self check')
+    await dialog.getByLabel('目标 URL').fill(f.base + '/healthz')
+    await dialog.getByLabel('故障阈值').fill('1')
+    await dialog.getByRole('button', { name: '创建监控' }).click()
+    await page.getByRole('link', { name: 'Self check' }).click()
+    await expect(page.getByText('内网地址未获准访问').first()).toBeVisible()
+    await page.getByRole('button', { name: '编辑监控' }).click()
+    await expect(reserved).toHaveAttribute('aria-checked', 'true')
+    await toggle.click()
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await dialog.getByRole('button', { name: '更多配置' }).click()
+    await expect(dialog.getByRole('button', { name: '保存修改' })).toBeInViewport()
+    await dialog.getByRole('button', { name: '更多配置' }).click()
+    await page.screenshot({ path: testInfo.outputPath('allow-private.png'), animations: 'disabled' })
+    await dialog.getByRole('button', { name: '保存修改' }).click()
+    await expect(page.getByText('HTTP 检测通过', { exact: true }).first()).toBeVisible()
+    await page.reload()
+    await page.setViewportSize({ width: 375, height: 760 })
+    await page.getByRole('button', { name: '编辑监控' }).click()
+    await expect(reserved).toHaveAttribute('aria-checked', 'true')
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await page.screenshot({
+      path: testInfo.outputPath('allow-private-mobile.png'),
+      animations: 'disabled',
+    })
+    await reserved.click()
+    await expect(toggle).toHaveAttribute('aria-checked', 'true')
+    await toggle.click()
+    await dialog.getByRole('button', { name: '保存修改' }).click()
+    await expect(page.locator('main header').getByText('内网地址未获准访问')).toBeVisible()
+    await page.reload()
+    await page.getByRole('button', { name: '编辑监控' }).click()
+    await expect(reserved).toHaveAttribute('aria-checked', 'false')
+    await expect(toggle).toHaveAttribute('aria-checked', 'false')
+    expect(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  } finally {
+    await f.close()
+  }
+})

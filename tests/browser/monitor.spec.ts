@@ -1,0 +1,57 @@
+import { test, expect } from './base'
+import { credentials } from '../helpers/app'
+
+test('monitor workflow uses real local checks and remains usable at narrow widths', async ({
+  page,
+  pulse,
+}, testInfo) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await pulse.setup()
+  await page.goto(pulse.base)
+  await page.getByLabel('用户名').fill(credentials.username)
+  await page.getByLabel('密码', { exact: true }).fill(credentials.password)
+  await page.getByRole('button', { name: '登录' }).click()
+  await expect(page.getByRole('heading', { name: '概览' })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('overview-empty.png') })
+  await page.getByRole('button', { name: '添加监控' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('监控名称').fill('Pulse API')
+  await dialog.getByLabel('目标 URL').fill(pulse.base + '/healthz')
+  await dialog.getByLabel('标签（逗号分隔）').fill('local, app')
+  await dialog.getByLabel('分组').fill('Development')
+  await expect(dialog.getByRole('checkbox', { name: /我确认/ })).toHaveCount(0)
+  await expect(dialog.getByRole('button', { name: '创建监控' })).toBeEnabled()
+  await dialog.getByRole('button', { name: '创建监控' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Pulse API' })).toBeVisible()
+  await expect(page.locator('main svg[width][height]').last()).toBeVisible()
+  await expect(page.getByText('100.00%').first()).toBeVisible()
+  await page.waitForFunction(() => document.querySelector('[_echarts_instance_] svg') !== null)
+  await page.screenshot({ path: testInfo.outputPath('overview.png'), fullPage: true })
+  await page.getByRole('link', { name: '监控', exact: true }).click()
+  await expect(page.getByRole('link', { name: 'Pulse API' })).toBeVisible()
+  await page.getByLabel('搜索监控').fill('nothing')
+  await expect(page.getByText('未找到匹配的监控')).toBeVisible()
+  await page.getByText('清空筛选').click()
+  await page.getByLabel('卡片视图').click()
+  await page.getByLabel('选择 Pulse API').check()
+  await page.getByRole('button', { name: '暂停', exact: true }).first().click()
+  await expect(page.getByText('已暂停', { exact: true }).last()).toBeVisible()
+  await page.getByRole('button', { name: '恢复', exact: true }).click()
+  await page.getByRole('link', { name: 'Pulse API' }).click()
+  await expect(page.getByRole('heading', { name: 'Pulse API' })).toBeVisible()
+  await expect(page.getByText('HTTP 检测通过', { exact: true }).first()).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForFunction(() => {
+    const el = document.querySelector('[_echarts_instance_] svg')
+    return !!el && el.getBoundingClientRect().width < innerWidth
+  })
+  await page.screenshot({ path: testInfo.outputPath('monitor-mobile.png'), fullPage: true })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+  await page.getByRole('button', { name: '配置', exact: true }).click()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  await page.getByRole('button', { name: '确认删除' }).click()
+  await expect(page.getByRole('heading', { name: '添加你的第一个监控' })).toBeVisible()
+  expect(errors).toEqual([])
+})

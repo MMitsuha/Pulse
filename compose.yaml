@@ -1,0 +1,28 @@
+services:
+  pulse:
+    build:
+      context: .
+    image: pulse-local:0.1.0
+    init: true
+    restart: unless-stopped
+    ports:
+      - '${PULSE_BIND:-127.0.0.1}:${PULSE_PORT:-3001}:3001'
+    environment:
+      DATABASE_URL: '${DATABASE_URL:-}'
+      PULSE_ORIGIN: '${PULSE_ORIGIN:-}'
+      PULSE_PRIVATE_HOSTS: '${PULSE_PRIVATE_HOSTS:-}'
+      PULSE_SETUP_CODE: '${PULSE_SETUP_CODE:-}'
+      PULSE_MASTER_KEY: '${PULSE_MASTER_KEY:-}'
+    volumes:
+      - pulse-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=32m
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 35s
+
+volumes:
+  pulse-data:

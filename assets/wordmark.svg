@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="680" height="96" viewBox="0 0 680 96" fill="none" role="img" aria-label="Pulse">
+  <style>
+    .type { fill: #191a24 }
+    @media (prefers-color-scheme: dark) { .type { fill: #f0f1f4 } }
+  </style>
+  <g stroke="#8579f1" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <path opacity=".32" d="M16 49h52l6-7 6 7h29l9-18 12 35 10-24 5 7h55"/>
+    <path opacity=".32" d="M480 49h52l6-7 6 7h14l9-18 12 35 10-24 5 7h70"/>
+  </g>
+  <g transform="translate(228 16) scale(1.6)">
+    <rect width="40" height="40" rx="11" fill="#5246e8"/>
+    <path d="M5 21h7l4-11 7 20 4-12 2 3h6" stroke="white" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+  <g class="type" fill-rule="evenodd">
+    <path d="M308 26h18c10 0 16 5.3 16 14.5S336 55 326 55h-9v14h-9zm9 7.5v14h8.6c4.8 0 7.5-2.5 7.5-7s-2.7-7-7.5-7z"/>
+    <path d="M345 37h8.5v18.6c0 4.5 2.1 6.9 6 6.9 4.5 0 7-3.3 7-8.1V37h8.5v32h-8.2v-4.7c-2.1 3.5-5.3 5.5-10.1 5.5-7.4 0-11.7-4.7-11.7-12.9z"/>
+    <path d="M381 24h8.5v45H381z"/>
+    <path d="M394 59h8.1c.5 3.1 2.8 4.6 6.6 4.6 3.4 0 5.6-1.2 5.6-3.5 0-2-1.6-2.8-5.1-3.5l-5-1c-6.4-1.2-9.6-4.2-9.6-9.3 0-6.3 5.5-10.2 13.5-10.2 8.4 0 13.4 4 13.9 10.3h-8c-.4-2.7-2.5-4.2-6-4.2-3.2 0-5.1 1.3-5.1 3.3 0 1.8 1.5 2.7 5.3 3.4l5 1c6.2 1.2 9.5 4 9.5 9.3 0 6.6-5.5 10.6-14.1 10.6-8.9 0-14.1-4-14.6-10.8z"/>
+    <path d="M456.5 55.6h-22.7c.4 5.1 3.3 7.8 8 7.8 3.4 0 5.6-1.3 6.6-3.8h8c-1.5 6.6-7 10.2-14.8 10.2-10.1 0-16.2-6.7-16.2-16.8 0-9.8 6.3-16.9 15.9-16.9 9.7 0 15.4 6.9 15.4 16.6 0 .9-.1 1.9-.2 2.9zm-22.6-5.7h14.4c-.3-4.6-2.9-7.3-7.1-7.3-4 0-6.6 2.7-7.3 7.3z"/>
+  </g>
+</svg>

@@ -1,0 +1,49 @@
+{
+  "name": "pulse",
+  "private": true,
+  "version": "0.1.0",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24.14.0 <25"
+  },
+  "packageManager": "pnpm@10.34.10",
+  "scripts": {
+    "dev": "tsx watch apps/pulse/src/index.ts",
+    "dev:web": "corepack pnpm --filter @pulse/web dev",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:browser": "playwright test",
+    "bench:local": "tsx scripts/bench.ts",
+    "test:container": "node scripts/docker-smoke.mjs",
+    "build": "node scripts/build.mjs && corepack pnpm --filter @pulse/web build",
+    "build:server": "node scripts/build.mjs",
+    "start": "node dist/pulse.mjs",
+    "verify": "corepack pnpm typecheck && corepack pnpm test && corepack pnpm build"
+  },
+  "dependencies": {
+    "cordis": "4.0.0-rc.16",
+    "zod": "4.6.7",
+    "fastify": "5.12.10",
+    "ws": "8.23.4",
+    "pg": "8.23.1",
+    "nodemailer": "8.0.11",
+    "ipaddr.js": "2.5.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "24.19.5",
+    "@types/pg": "8.23.1",
+    "@types/nodemailer": "8.0.2",
+    "@types/ws": "8.18.2",
+    "esbuild": "0.28.2",
+    "eslint": "10.17.0",
+    "prettier": "3.10.3",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.77.0",
+    "vitest": "4.1.12"
+  }
+}
