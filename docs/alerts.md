@@ -53,17 +53,18 @@
 
 在「通知 → 消息模板」插入以下变量。预览可以选择已有监控，没有对应事实的变量显示占位符。只进行一次字面替换，不执行脚本、判断、循环或函数。模板展开后超出长度限制或标题与正文同时为空时使用内置消息，并在故障时间线标记。
 
-| 变量                     | 内容                                                |
-| ------------------------ | --------------------------------------------------- |
-| `{{monitor.name}}`       | 控制台服务名                                        |
-| `{{status}}`             | 状态或手动解决标识                                  |
-| `{{severity}}`           | Info、Warning 或 Critical                           |
-| `{{kind}}`               | initial、reminder、escalation、recovery 或 resolved |
-| `{{incident.id}}`        | 故障 ID                                             |
-| `{{incident.startedAt}}` | UTC 开始时间                                        |
-| `{{incident.duration}}`  | 截止当前或恢复时的故障时长                          |
-| `{{message}}`            | 探测或恢复摘要                                      |
-| `{{failures}}`           | 故障的连续异常观测数                                |
+| 变量                     | 内容                                                   |
+| ------------------------ | ------------------------------------------------------ |
+| `{{monitor.name}}`       | 控制台服务名                                           |
+| `{{monitor.group}}`      | 监控分组，未设置时按策略语言显示「未分组」或 Ungrouped |
+| `{{status}}`             | 状态或手动解决标识                                     |
+| `{{severity}}`           | Info、Warning 或 Critical                              |
+| `{{kind}}`               | initial、reminder、escalation、recovery 或 resolved    |
+| `{{incident.id}}`        | 故障 ID                                                |
+| `{{incident.startedAt}}` | UTC 开始时间                                           |
+| `{{incident.duration}}`  | 截止当前或恢复时的故障时长                             |
+| `{{message}}`            | 探测或恢复摘要                                         |
+| `{{failures}}`           | 故障的连续异常观测数                                   |
 
 可用标题 `[{{severity}}] {{monitor.name}} · {{status}}`，正文可用 `{{kind}} · {{message}} · {{incident.duration}}`。投递器只使用渠道声明支持的格式。Markdown 不受支持时按纯文本处理。请勿在模板或监控名中放置密钥。
 

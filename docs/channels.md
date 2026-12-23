@@ -18,7 +18,9 @@
 
 首报、提醒和升级在正文首行标明阶段。降级会单独统计连续降级次数。可用时，消息会附上异常 HTTP 状态码、响应耗时与阈值或证书剩余天数。自动恢复保留最近一次异常摘要，手动解决只表示故障单已关闭。时长计算到消息生成或故障结束，不含后续排队和重试时间。
 
-管理员可在「通知 → 消息模板 → 预览内置模板」切换语言和六种示例场景。预览使用固定示例，不触发投递。调用 `POST /api/templates/preview` 时传入 `{"template":null,"scenario":"degraded","language":"zh"}`。可选场景为 `down`（默认）、`degraded`、`reminder`、`escalation`、`recovery`、`resolved`。
+Telegram 会在每项服务的标题下方自动显示监控分组，例如 `分组 · 生产环境` 或 `Group · Production`。未设置分组时显示「未分组」或 `Ungrouped`。聚合时每项服务分别显示入队时的分组。自定义模板可以在标题或正文中使用 `{{monitor.group}}` 指定位置，Telegram 不会重复添加。原本符合长度限制的消息如果因自动添加分组而超过 4,096 个字符，会保留标题和分组，缩短正文并在末尾显示省略号。没有关联监控的渠道测试不会显示分组。
+
+管理员可在「通知 → 消息模板 → 预览内置模板」切换语言和六种示例场景。勾选「预览 Telegram 格式」查看分组效果。预览使用固定示例，不触发投递。调用 `POST /api/templates/preview` 时传入 `{"template":null,"scenario":"degraded","language":"zh","provider":"telegram"}`，省略 `provider` 时预览通用格式。可选场景为 `down`（默认）、`degraded`、`reminder`、`escalation`、`recovery`、`resolved`。
 
 内置通知使用纯文本，将异常摘要合为单行，超过 256 个字符时用省略号标记截断。无法翻译的探测摘要保留原文。消息不附加目标地址、凭据、内部备注或处理人。请避免在监控名称和自定义探测摘要中写入敏感信息。
 

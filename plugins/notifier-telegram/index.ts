@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { field } from '../notifier-common/config'
 import { content, delivery, limit } from '../notifier-common/delivery'
 import { post, rejected } from '../notifier-common/http'
+import { telegramLimit } from './message'
 
 const schema = z.strictObject({
   token: z.string().regex(/^[1-9]\d{0,15}:[A-Za-z0-9_-]{20,128}$/),
@@ -29,7 +30,7 @@ export const telegram = defineNotifier({
   ],
   ...delivery(schema, async ({ token, chatId }, input) => {
     const text = content(input.message)
-    limit(text, 4096, 'characters')
+    limit(text, telegramLimit, 'characters')
     const result = await post(input, 'https://api.telegram.org/bot' + token + '/sendMessage', {
       chat_id: chatId,
       text,

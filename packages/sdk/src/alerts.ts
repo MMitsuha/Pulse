@@ -13,6 +13,8 @@ import type { NotificationMessage } from './providers'
 import type { Query } from './services'
 export interface MessageSource {
   language?: NotificationLanguage
+  /** Snapshot for the automatic group line when a template did not place it explicitly. */
+  monitorGroup?: string
   incidentId: string
   monitorId: string
   ruleId: string

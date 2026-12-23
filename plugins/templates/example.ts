@@ -11,6 +11,7 @@ export function example(scenario: NotificationScenario, language: NotificationLa
   const lastStatus = degraded ? 'DEGRADED' : 'DOWN'
   return {
     'monitor.name': 'Checkout API',
+    'monitor.group': 'Production',
     'incident.id': 'example-001',
     'incident.startedAt': new Date(started).toISOString(),
     'incident.duration': minutes + 'm 0s',

@@ -175,6 +175,7 @@ export interface Delivery {
 }
 export interface TemplateVars {
   'monitor.name': string
+  'monitor.group'?: string
   'incident.id': string
   'incident.duration': string
   'incident.startedAt': string
@@ -197,6 +198,7 @@ export interface TemplateVars {
 }
 export const templateVariables = [
   'monitor.name',
+  'monitor.group',
   'incident.id',
   'incident.duration',
   'incident.startedAt',

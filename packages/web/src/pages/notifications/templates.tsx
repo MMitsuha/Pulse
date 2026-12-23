@@ -9,7 +9,16 @@ import {
 } from '@pulse/types'
 import { canKeepData, useData, request, useUser, invalidate } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
-import { Field, Modal, Failure, Empty, FormActions, IconButton, Loading } from '../../components/common'
+import {
+  CheckBox,
+  Field,
+  Modal,
+  Failure,
+  Empty,
+  FormActions,
+  IconButton,
+  Loading,
+} from '../../components/common'
 import { DeleteItem } from '../../components/confirm'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -49,10 +58,16 @@ function BuiltInPreview({ close }: { close: () => void }) {
   const { t } = useI18n()
   const [scenario, setScenario] = useState('down')
   const [language, setLanguage] = useState('en')
+  const [telegram, setTelegram] = useState(false)
   const { data, error } = useQuery({
-    queryKey: ['/templates/preview', scenario, language],
+    queryKey: ['/templates/preview', scenario, language, telegram],
     queryFn: () =>
-      request<Preview>('/templates/preview', 'POST', { template: null, scenario, language }),
+      request<Preview>('/templates/preview', 'POST', {
+        template: null,
+        scenario,
+        language,
+        provider: telegram ? 'telegram' : undefined,
+      }),
   })
   return (
     <Modal wide title={t('预览内置模板', 'Preview built-in template')} onClose={close}>
@@ -69,6 +84,9 @@ function BuiltInPreview({ close }: { close: () => void }) {
           </select>
         </Field>
       </div>
+      <CheckBox checked={telegram} onChange={setTelegram}>
+        {t('预览 Telegram 格式', 'Preview Telegram format')}
+      </CheckBox>
       {error ? <Failure error={error} /> : data ? <MessagePreview {...data} /> : <Loading />}
       <p className="subtle">
         {t(
@@ -81,7 +99,8 @@ function BuiltInPreview({ close }: { close: () => void }) {
 }
 
 function TemplateEditor({ item, close }: { item?: Template; close: () => void }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
+  const [telegram, setTelegram] = useState(false)
   const { data: monitors } = useData<Monitor[]>('/monitors')
   const [monitor, setMonitor] = useState('')
   const [name, setName] = useState(item?.name ?? '')
@@ -104,6 +123,7 @@ function TemplateEditor({ item, close }: { item?: Template; close: () => void })
       const variables = m
         ? {
             'monitor.name': m.name,
+            'monitor.group': m.group,
             status: m.status,
             failures: String(m.failures),
             severity: m.severity,
@@ -112,6 +132,8 @@ function TemplateEditor({ item, close }: { item?: Template; close: () => void })
         : {}
       return request<Preview>('/templates/preview', 'POST', {
         template: { ...template, name: name || 'Preview' },
+        provider: telegram ? 'telegram' : undefined,
+        language: lang,
         scenario: notificationScenarios.find((scenario) => scenario === monitor),
         variables,
       })
@@ -195,6 +217,15 @@ function TemplateEditor({ item, close }: { item?: Template; close: () => void })
             ))}
           </div>
         </div>
+        <CheckBox
+          checked={telegram}
+          onChange={(value) => {
+            setTelegram(value)
+            preview.reset()
+          }}
+        >
+          {t('预览 Telegram 格式', 'Preview Telegram format')}
+        </CheckBox>
         <div className="row">
           <select
             aria-label={t('预览监控', 'Preview monitor')}

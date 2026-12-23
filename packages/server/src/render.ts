@@ -7,7 +7,7 @@ function interpolate(input: string, vars: TemplateVars) {
   return input.replace(expression, (_, key: string) => {
     const field = templateVariables.find((name) => name === key)
     if (!field) throw new Problem(400, 'unknown_variable')
-    return vars[field]
+    return vars[field] ?? ''
   })
 }
 const zhLabels = new Map([

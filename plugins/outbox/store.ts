@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { telegramBody } from '../notifier-telegram/message'
 import type { Delivery, DeliveryKind, DeliveryStatus } from '@pulse/types'
 import {
   Problem,
@@ -11,6 +12,7 @@ import {
   type Database,
 } from '@pulse/sdk'
 export interface Part {
+  provider?: string
   message: Rendered
   source?: MessageSource
   kind: DeliveryKind
@@ -33,11 +35,18 @@ export interface DeliveryRow {
   parent_id: string | null
 }
 export function summarize(parts: Part[]): Rendered {
-  const first = parts[0].message
+  // Format each source before aggregation, including when estimating batch size.
+  // Keep the original message intact so a fallback can use a different transport.
+  const messages = parts.map(({ message, source, provider }) =>
+    provider === 'telegram' && source?.monitorGroup
+      ? { ...message, body: telegramBody(message, source.monitorGroup, source.language) }
+      : message,
+  )
+  const first = messages[0]
   if (parts.length === 1) return first
   return {
     title: 'Pulse · ' + parts.length + (parts[0].source?.language === 'zh' ? ' 条事件' : ' events'),
-    body: parts.map(({ message }) => message.title + '\n' + message.body).join('\n\n'),
+    body: messages.map((message) => message.title + '\n' + message.body).join('\n\n'),
     severity: first.severity,
     format: first.format,
   }
@@ -65,9 +74,10 @@ export function toDelivery(row: DeliveryRow): Delivery {
 }
 export async function insert(q: Query, job: Omit<Enqueue, 'message' | 'source'>, parts: Part[]) {
   const id = randomUUID()
-  const channel = await q.one<{ name: string }>('SELECT name FROM notification_channels WHERE id=?', [
-    job.channelId,
-  ])
+  const channel = await q.one<{ name: string; provider: string }>(
+    'SELECT name,provider FROM notification_channels WHERE id=?',
+    [job.channelId],
+  )
   const created = await q.run(
     `INSERT INTO deliveries(id,dedup_key,group_key,channel_id,channel_name,kind,status,payload,fallback_id,attempts,max_attempts,created_at,due_at,parent_id,not_before)
   VALUES(?,?,?,?,?,?,'pending',?,?,0,?,?,?,?,?) ON CONFLICT(dedup_key) DO NOTHING`,
@@ -78,7 +88,7 @@ export async function insert(q: Query, job: Omit<Enqueue, 'message' | 'source'>,
       job.channelId,
       channel?.name ?? 'Unavailable',
       job.kind,
-      JSON.stringify(parts),
+      JSON.stringify(parts.map((part) => ({ ...part, provider: channel?.provider }))),
       job.fallbackId ?? null,
       job.maxAttempts,
       job.at,
@@ -124,7 +134,11 @@ export function createOutbox(db: Database): Outbox {
         if (row) {
           const parts: Part[] = JSON.parse(row.payload)
           if (parts.some((p) => p.source?.batchId === job.source?.batchId)) return row.id
-          const next = [...parts, part]
+          // Channels cannot change providers. Do not mix pre-upgrade payloads
+          // lacking this snapshot with new notifications.
+          const provider = parts[0]?.provider
+          if (!provider) return insert(q, job, [part])
+          const next = [...parts, { ...part, provider }]
           const summary = summarize(next)
           if (
             !parts.some((p) => p.source?.incidentId === job.source?.incidentId) &&

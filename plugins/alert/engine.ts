@@ -11,6 +11,7 @@ import type {
 import { candidates } from './catalog'
 import { dependencyDeadline } from './dependencies'
 import { notificationDetails } from './notification'
+import { groupLabel, placesGroup } from '../templates/group'
 import { audibleAt, matches, recipientKey, escalationKey } from './timing'
 
 interface Marker {
@@ -118,6 +119,7 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: 
   let details: TemplateVars['builtIn']
   async function fire(stage: string, kind: DeliveryKind, channelIds: string[], repeatFrom?: number) {
     const sequence = (markers.get(stage)?.sequence ?? 0) + 1
+    const group = groupLabel(issue.monitor.group, policy.language)
     const source: MessageSource = {
       language: policy.language,
       incidentId: i.id,
@@ -131,7 +133,7 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: 
       recipientKey: recipientKey(channelIds),
       status: issue.current,
     }
-    const vars = variables(issue, now, kind)
+    const vars = { ...variables(issue, now, kind), 'monitor.group': group }
     let rendered
     try {
       if (template) rendered = ctx.templates.render(template, vars)
@@ -145,6 +147,7 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: 
         error.code,
       ])
     }
+    if (!rendered || !template || !placesGroup(template)) source.monitorGroup = group
     if (!rendered) {
       details ??= await notificationDetails(q, issue, policy.language)
       rendered = ctx.templates.render(null, { ...vars, builtIn: details })
