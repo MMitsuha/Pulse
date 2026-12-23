@@ -6,6 +6,7 @@ declare module 'cordis' {
   interface Context {
     providers: ProviderRegistry
     network: Network
+    notifierNetwork: (provider: string) => Network
     monitorNetwork: (
       fields: Field[],
       job: { config: Config; allowPrivate: boolean; allowReserved?: boolean },

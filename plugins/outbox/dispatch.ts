@@ -10,7 +10,7 @@ interface Claimed {
   lease: string
 }
 export function createDispatcher(ctx: Context, concurrency: number) {
-  const { db, policies, providers, vault, bus, network } = ctx
+  const { db, policies, providers, vault, bus, notifierNetwork } = ctx
   const lifecycle = ctx.fiber.signal
   const lock = db.dialect === 'postgres' ? ' FOR UPDATE SKIP LOCKED' : ''
   async function claim(now: number) {
@@ -55,6 +55,7 @@ export function createDispatcher(ctx: Context, concurrency: number) {
       if (!provider.capabilities.includes(content.format)) content.format = 'text'
       const signal = AbortSignal.any([lifecycle, AbortSignal.timeout(20000)])
       signal.throwIfAborted()
+      const network = notifierNetwork(channel.provider)
       await provider.send({ config, network, signal, message: { ...content, idempotencyKey: row.id } })
     } catch (error) {
       const reason = error instanceof DeliveryError ? error.message.slice(0, 300) : 'Delivery failed'
@@ -121,7 +122,7 @@ export const dispatcherPlugin = definePlugin({
       label: { zh: '同时发送数', en: 'Concurrent deliveries' },
     },
   ],
-  inject: ['db', 'policies', 'providers', 'vault', 'bus', 'network', 'log'],
+  inject: ['db', 'policies', 'providers', 'vault', 'bus', 'notifierNetwork', 'log'],
   apply(ctx, config) {
     const dispatcher = createDispatcher(ctx, Math.floor(Number(config.concurrency)))
     ctx.provide('dispatcher', dispatcher)

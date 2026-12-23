@@ -1,6 +1,6 @@
 import { definePlugin } from '@pulse/sdk'
 import { createNetwork } from '@pulse/server'
-export function networkPlugin(allowedHosts: string[]) {
+export function networkPlugin(allowedHosts: string[], notifierOrigins = new Map<string, string>()) {
   return definePlugin({
     id: 'network',
     name: 'Outbound policy',
@@ -12,6 +12,13 @@ export function networkPlugin(allowedHosts: string[]) {
     apply(ctx) {
       const network = createNetwork(allowedHosts)
       ctx.provide('network', network)
+      const transports = new Map(
+        Array.from(
+          notifierOrigins,
+          ([provider, fakeIpOrigin]) => [provider, createNetwork([], { fakeIpOrigin })] as const,
+        ),
+      )
+      ctx.provide('notifierNetwork', (provider) => transports.get(provider) ?? network)
       // An opt-in belongs to this job only. Do not modify shared monitors or notification transports.
       ctx.provide('monitorNetwork', (fields, job) => {
         if (job.allowPrivate !== true && job.allowReserved !== true) return network

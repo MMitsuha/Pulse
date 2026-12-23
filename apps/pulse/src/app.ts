@@ -41,6 +41,7 @@ export interface AppOptions {
   publicOrigin?: string
   setupCode?: string
   allowedHosts?: string[]
+  telegramFakeIp?: boolean
   log?: Logger
   extensions?: PulsePlugin[]
 }
@@ -60,7 +61,10 @@ export async function createApp(options: AppOptions) {
       identityPlugin(options.setupCode),
       managementPlugin,
       systemPlugin,
-      networkPlugin(options.allowedHosts ?? []),
+      networkPlugin(
+        options.allowedHosts ?? [],
+        options.telegramFakeIp ? new Map([['telegram', 'https://api.telegram.org']]) : undefined,
+      ),
       eventsPlugin,
       statisticsPlugin,
       retentionPlugin,

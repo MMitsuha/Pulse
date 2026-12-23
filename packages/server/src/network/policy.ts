@@ -16,6 +16,7 @@ const metadataNames = new Set([
 ])
 const platformAddresses = new Set(['168.63.129.16', 'fd20:ce::254', 'fd00::a9fe:a9fe'])
 const awsLocal = ipaddr.IPv6.parseCIDR('fd00:ec2::/32')
+const fakeIpPool = ipaddr.IPv4.parseCIDR('198.18.0.0/15')
 const globalIPv6 = ipaddr.IPv6.parseCIDR('2000::/3')
 
 export function hostname(value: string) {
@@ -30,7 +31,13 @@ export function hostname(value: string) {
   return ascii
 }
 
-function approve(address: string, family: number, allowPrivate: boolean, allowReserved: boolean) {
+function approve(
+  address: string,
+  family: number,
+  allowPrivate: boolean,
+  allowReserved: boolean,
+  allowFakeIp = false,
+) {
   if ((family !== 4 && family !== 6) || isIP(address) !== family || address.includes('%')) {
     throw new NetworkError('Invalid address')
   }
@@ -40,6 +47,8 @@ function approve(address: string, family: number, allowPrivate: boolean, allowRe
   if (platformAddresses.has(ip.toString()) || (ip instanceof ipaddr.IPv6 && ip.match(awsLocal))) {
     throw new NetworkError('Destination not permitted')
   }
+  if (allowFakeIp && ip instanceof ipaddr.IPv4 && ip.match(fakeIpPool))
+    return { address, family } as const
   const internet = range === 'unicast' && (ip instanceof ipaddr.IPv4 || ip.match(globalIPv6))
   const local = range === 'private' || range === 'uniqueLocal' || range === 'loopback'
   if (local && !allowPrivate) throw new NetworkError('Local destination not allowed')
@@ -54,6 +63,7 @@ function approve(address: string, family: number, allowPrivate: boolean, allowRe
 export function createResolver(
   allowedHosts: string[],
   reservedHost?: string | string[],
+  fakeIpHost?: string,
 ): Network['resolve'] {
   const reservedTargets = new Set(
     (Array.isArray(reservedHost) ? reservedHost : reservedHost ? [reservedHost] : [])
@@ -79,7 +89,7 @@ export function createResolver(
       const answers = await Promise.race([lookup(host, { all: true, order: 'verbatim' }), cancelled])
       if (!answers.length) throw new NetworkError('No address available')
       const checked = answers.map(({ address, family }) =>
-        approve(address, family, allowPrivate, allowReserved),
+        approve(address, family, allowPrivate, allowReserved, host === fakeIpHost),
       )
       return checked[0]
     } finally {

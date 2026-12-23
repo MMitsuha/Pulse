@@ -23,7 +23,7 @@
 
 ## 目标和凭据
 
-- **Telegram** 使用 Bot API 的 `sendMessage`。将令牌原样填入 `token`，不含 `bot` 前缀。`chatId` 是字符串，可以是带负号的群组 ID、用户 ID 或 `@channel`。机器人需要发言权限。标题和正文以换行拼接，合计最多 4096 个字符，禁用链接预览。
+- **Telegram** 使用 Bot API 的 `sendMessage`。将令牌原样填入 `token`，不含 `bot` 前缀。`chatId` 是字符串，可以是带负号的群组 ID、用户 ID 或 `@channel`。机器人需要发言权限。标题和正文以换行拼接，合计最多 4096 个字符，禁用链接预览。仅当受信网关把官方接口解析为 Fake-IP 时，才在服务进程设置 `PULSE_TELEGRAM_FAKE_IP=true`。此选项默认关闭，只允许 Telegram 提供器的 `https://api.telegram.org` 使用 `198.18.0.0/15` 地址，保留证书校验且不影响其他渠道。
 - **Discord** 使用 Discord 官方 Webhook 地址，可带 `thread_id`。插件会附加 `wait=true`，等待返回消息 ID，并禁用自动提及。标题和正文合计最多 2000 个字符。Discord 客户端仍可能解析文本中的 Markdown。
 - **SMTP** 的 `host` 只填主机名或 IP。每个渠道使用一个发件地址和一个收件地址，不含显示名。使用隐式 TLS 时通常设置 `port=465`、`secure=true`。使用 STARTTLS 时通常设置 `port=587`、`secure=false`。两种方式都要求 TLS 1.2 或更高版本、受信任证书和匹配的主机名。使用内网证书时，请让 Node.js 信任签发 CA。仅在服务器允许免认证投递时省略用户名和密码。
 - **Bark** 使用 v2 的 `POST /push`。将设备密钥与服务地址分开填写。设备密钥放在 JSON 正文中。投递结果还受 APNs 载荷大小和设备通知权限限制。

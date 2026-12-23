@@ -84,9 +84,14 @@ async function readResponse(response: IncomingMessage, limit: number): Promise<R
 
 export function createNetwork(
   allowedHosts: string[] = [],
-  options: { reservedHost?: string | string[] } = {},
+  options: { reservedHost?: string | string[]; fakeIpOrigin?: string } = {},
 ): Network {
   const resolve = createResolver(allowedHosts, options.reservedHost)
+  // This exception is for one HTTPS origin. Raw lookups retain the default policy.
+  const fakeOrigin = options.fakeIpOrigin
+  const resolveFake = fakeOrigin
+    ? createResolver([], undefined, new URL(fakeOrigin).hostname)
+    : undefined
   return {
     resolve: (host, signal) => bounded(signal, (active) => resolve(host, active)),
     request: (source, options) =>
@@ -115,7 +120,8 @@ export function createNetwork(
           throw new NetworkError('Invalid request')
         const headers = requestHeaders(url, options)
         const name = hostname(url.hostname)
-        const pin = await resolve(name, signal)
+        const resolver = secure && resolveFake && url.origin === fakeOrigin ? resolveFake : resolve
+        const pin = await resolver(name, signal)
         signal.throwIfAborted()
         // A fresh connection to the approved IP avoids a second lookup and pooled sockets.
         // HTTP routing, SNI and certificate verification still use the original authority.
