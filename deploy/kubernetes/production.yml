@@ -43,8 +43,16 @@ deploy:
       set +x
       set -eu -o pipefail
       umask 077
-      export KUBECONFIG="${KUBE_CONFIG:?Missing production KUBE_CONFIG file variable}"
-      test -s "$KUBECONFIG"
+      if [ -n "${KUBE_CONTEXT:-}" ]; then
+        kubectl config use-context "$KUBE_CONTEXT"
+        if [ -n "${HOMELAB_CA:-}" ] && [ -s "$HOMELAB_CA" ]; then
+          cluster="$(kubectl config view --minify -o jsonpath='{.clusters[0].name}')"
+          kubectl config set-cluster "$cluster" --certificate-authority="$HOMELAB_CA"
+        fi
+      else
+        export KUBECONFIG="${KUBE_CONFIG:?Missing KUBE_CONTEXT or KUBE_CONFIG}"
+        test -s "$KUBECONFIG"
+      fi
       expected_image="$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
       kubectl apply --server-side --field-manager=gitlab-ci --force-conflicts -f rendered-workload.yaml
       kubectl -n pulse rollout status deployment/pulse --timeout=5m

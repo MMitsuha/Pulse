@@ -60,9 +60,9 @@ kubectl -n pulse get pods,svc,pvc,ingressroute
 
 ## GitLab CI 自动部署
 
-仓库根目录的 `.gitlab-ci.yml` 与 `deploy/kubernetes/production.yml` 会在受保护的默认分支通过验证与构建后，自动推送镜像到 GitLab Container Registry，并通过最小权限 ServiceAccount 滚动更新 `pulse` 命名空间中的 Deployment 与 Service，随后验证内网 HTTPS 的 `/healthz` 和前端资源。
+仓库根目录的 `.gitlab-ci.yml` 与 `deploy/kubernetes/production.yml` 会在受保护的默认分支通过验证与构建后，自动推送镜像到 GitLab Container Registry，通过最小权限 RBAC 滚动更新 `pulse` 命名空间中的 Deployment 与 Service，随后验证内网 HTTPS 的 `/healthz` 和前端资源。
 
-1. 在集群中创建最小权限部署账号（仅允许管理 `pulse` 命名空间内的 `Deployment/pulse` 与 `Service/pulse`）：
+1. 在集群中创建最小权限角色（仅允许管理 `pulse` 命名空间内的 `Deployment/pulse` 与 `Service/pulse`）：
 
    ```bash
    kubectl apply -f deploy/kubernetes/ci-access.yaml
@@ -77,26 +77,32 @@ kubectl -n pulse get pods,svc,pvc,ingressroute
      --docker-password="<deploy-token-password>"
    ```
 
-3. 使用 `deploy/kubernetes/refresh-access.mjs` 生成有效期 90 天的最小权限 kubeconfig，并以受保护、脱敏且隐藏的 File 变量写入 GitLab CI/CD 变量 `KUBE_CONFIG`（环境作用域 `production`）：
+3. 选择集群认证方式（推荐 **GitLab Agent for Kubernetes**，免静态 kubeconfig 与定期轮换）：
 
-   ```bash
-   GITLAB_HOST=gitlab.example.org GITLAB_PROJECT=owner/pulse \
-     node deploy/kubernetes/refresh-access.mjs
-   ```
+   - **方式 A（推荐）：GitLab Agent for Kubernetes (`agentk`)**
+     在共享或独立代理仓库中配置 `ci_access`（启用 `access_as.ci_job` 并限定 `environments: [production]`），在 `pulse` 命名空间将 `Group: gitlab:project_env:<project-id>:production` 绑定到 `Role/gitlab-deploy`，随后在 GitLab 变量中配置 `KUBE_CONTEXT`（如 `<agent-project>:<agent-name>`）。无需保存 `KUBE_CONFIG`。
+   - **方式 B（备用）：短期 ServiceAccount kubeconfig**
+     未启用 GitLab Agent 时，可使用 `deploy/kubernetes/refresh-access.mjs` 生成 90 天有效期的 kubeconfig 写入 `KUBE_CONFIG`（Protected、Masked & Hidden File 变量），到期前重跑即可轮换：
+
+     ```bash
+     GITLAB_HOST=gitlab.example.org GITLAB_PROJECT=owner/pulse \
+       node deploy/kubernetes/refresh-access.mjs
+     ```
 
 4. 在 GitLab 项目的「Settings → CI/CD → Variables」中配置受保护变量：
 
-   | 变量                      | 类型                               | 作用域       | 说明                                                                |
-   | ------------------------- | ---------------------------------- | ------------ | ------------------------------------------------------------------- |
-   | `KUBE_CONFIG`             | File（Protected、Masked & Hidden） | `production` | 由 `refresh-access.mjs` 生成的最小权限 kubeconfig                   |
-   | `PULSE_NODE`              | Variable（Protected）              | `production` | 目标节点 `kubernetes.io/hostname`                                   |
-   | `PULSE_HOST_PORT`         | Variable（Protected）              | `production` | 宿主机监听端口（1024–65535）                                        |
-   | `PULSE_PUBLIC_HOST`       | Variable（Protected）              | `production` | 可选，公网域名（不含协议与路径）                                    |
-   | `PULSE_IMAGE_PULL_SECRET` | Variable（Protected）              | `production` | 拉取私有仓库的 Secret 名称（例如 `pulse-registry`）                 |
-   | `PULSE_LAN_HOST`          | Variable（Protected）              | `*`          | 内网 HTTPS 域名（不含协议与路径，用于部署后验证与环境链接）         |
-   | `HOMELAB_CA`              | File（Protected）                  | `*`          | 可选，内网自签根证书 PEM，验证阶段会作为 `NODE_EXTRA_CA_CERTS` 加载 |
+   | 变量                      | 类型                               | 作用域       | 说明                                                                     |
+   | ------------------------- | ---------------------------------- | ------------ | ------------------------------------------------------------------------ |
+   | `KUBE_CONTEXT`            | Variable（Protected）              | `production` | GitLab Agent 上下文（如 `owner/k8s-agent:k8s`）；与 `KUBE_CONFIG` 二选一 |
+   | `KUBE_CONFIG`             | File（Protected、Masked & Hidden） | `production` | 仅在未使用 GitLab Agent 时配置                                           |
+   | `PULSE_NODE`              | Variable（Protected）              | `production` | 目标节点 `kubernetes.io/hostname`                                        |
+   | `PULSE_HOST_PORT`         | Variable（Protected）              | `production` | 宿主机监听端口（1024–65535）                                             |
+   | `PULSE_PUBLIC_HOST`       | Variable（Protected）              | `production` | 可选，公网域名（不含协议与路径）                                         |
+   | `PULSE_IMAGE_PULL_SECRET` | Variable（Protected）              | `production` | 拉取私有仓库的 Secret 名称（例如 `pulse-registry`）                      |
+   | `PULSE_LAN_HOST`          | Variable（Protected）              | `*`          | 内网 HTTPS 域名（不含协议与路径，用于部署后验证与环境链接）              |
+   | `HOMELAB_CA`              | File（Protected）                  | `*`          | 可选，内网自签根证书 PEM，部署与验证阶段用于信任自签 TLS                 |
 
-5. 凭证到期前重新运行 `refresh-access.mjs` 即可无感轮换 `KUBE_CONFIG`。如需临时改为手动发布，可在触发流水线时设置 `HOLD_DEPLOY=true`。
+5. 如需临时改为手动发布，可在触发流水线时设置 `HOLD_DEPLOY=true`。
 
 ## 运维
 
