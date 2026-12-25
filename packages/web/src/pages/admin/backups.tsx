@@ -9,6 +9,7 @@ import { useI18n } from '../../lib/i18n'
 import { Success, useSubmission } from './common'
 
 interface Restored {
+  agents?: number
   monitors: number
   heartbeats: number
   channels: number
@@ -254,6 +255,7 @@ function BackupDialog({
 function RestoreSummary({ data }: { data: Restored }) {
   const { t } = useI18n()
   const counts = [
+    ...(data.agents ? [[t('服务器', 'Servers'), data.agents]] : []),
     [t('监控', 'Monitors'), data.monitors],
     [t('通知渠道', 'Channels'), data.channels],
     [t('模板', 'Templates'), data.templates],
@@ -276,6 +278,14 @@ function RestoreSummary({ data }: { data: Restored }) {
           {t(
             '请在每个心跳监控的「配置」中轮换上报密钥，并更新上报端。',
             'Rotate each heartbeat key in the monitor configuration and update the sending client.',
+          )}
+        </p>
+      )}
+      {!!data.agents && (
+        <p>
+          {t(
+            '请在「服务器」中为每台已恢复的服务器轮换令牌，并更新 Pulse Agent 配置。',
+            'Rotate each restored server token under Servers and update the Pulse Agent configuration.',
           )}
         </p>
       )}

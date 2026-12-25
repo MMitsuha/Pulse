@@ -27,6 +27,9 @@ export interface MonitorRow {
   changed_at: number
   created_at: number
   revision: number
+  first_failure_at: number | null
+  flips: string
+  flapping_since: number | null
   heartbeat_hash: string | null
   heartbeat_at: number | null
   lease_id: string | null
@@ -119,6 +122,9 @@ export async function readMonitors(
       ...settings(row),
       status: row.status,
       failures: row.failures,
+      flapping: row.flapping_since != null,
+      flappingSince: row.flapping_since,
+      transitions: JSON.parse(row.flips).length,
       config: publicConfig(fields, config),
       configuredSecrets: fields
         .filter(
@@ -141,6 +147,7 @@ export async function readMonitors(
   })
 }
 interface ResultRow {
+  trace?: string | null
   id: string
   status: Status
   at: number
@@ -151,7 +158,12 @@ interface ResultRow {
   certificate_days: number | null
   attempts: number
 }
-export async function readSamples(q: Query, id: string, query: URLSearchParams): Promise<Sample[]> {
+export async function readSamples(
+  q: Query,
+  id: string,
+  query: URLSearchParams,
+  showAddress = false,
+): Promise<Sample[]> {
   const { conditions, params, limit } = historyQuery(query, 'results')
   const outcome = z
     .enum(['passed', 'failed', 'degraded', 'retried'])
@@ -166,12 +178,22 @@ export async function readSamples(q: Query, id: string, query: URLSearchParams):
   if (outcome) conditions.push(filters[outcome])
   const where = ['monitor_id=?', ...conditions].join(' AND ')
   const rows = await q.all<ResultRow>(
-    'SELECT * FROM monitor_results WHERE ' + where + ' ORDER BY at DESC,id DESC LIMIT ?',
+    'SELECT *, (SELECT trace FROM sample_diagnostics WHERE sample_id=monitor_results.id) AS trace FROM monitor_results WHERE ' +
+      where +
+      ' ORDER BY at DESC,id DESC LIMIT ?',
     [id, ...params, limit],
   )
   return rows.map((r) => ({
     id: r.id,
     status: r.status,
+    ...(r.trace
+      ? {
+          trace: (JSON.parse(r.trace) as import('@pulse/types').HttpPhase[]).map((phase) => ({
+            ...phase,
+            address: showAddress ? phase.address : undefined,
+          })),
+        }
+      : {}),
     at: r.at,
     ok: !!r.ok,
     latencyMs: r.latency_ms,

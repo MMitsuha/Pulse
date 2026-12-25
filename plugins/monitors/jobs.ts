@@ -1,3 +1,4 @@
+import { observe } from './flapping'
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
 import type { MonitorService, ScheduledMonitor } from '@pulse/sdk'
@@ -65,6 +66,7 @@ export function createMonitorService(ctx: Context): MonitorService {
     },
     async finish(job, result, attempts, at) {
       const latency = Math.max(0, Math.round(result.latencyMs ?? 0))
+      let flapChanged = false
       const committed = await db.tx(async (q) => {
         const row = await q.one<MonitorRow>(
           'SELECT * FROM monitors WHERE id=? AND lease_id=? AND revision=? AND paused=0' +
@@ -95,10 +97,14 @@ export function createMonitorService(ctx: Context): MonitorService {
           at,
           Math.max(at + 1, result.nextCheckAt ?? at + job.intervalSec * 1000),
         )
+        const observed = observe(row, status, at, result.ok)
         const updated = await q.run(
-          `UPDATE monitors SET status=?,failures=?,latency_ms=?,message=?,checked_at=?,changed_at=?,due_at=?,
+          `UPDATE monitors SET first_failure_at=?,flips=?,flapping_since=?,status=?,failures=?,latency_ms=?,message=?,checked_at=?,changed_at=?,due_at=?,
       lease_id=NULL,lease_until=NULL WHERE id=? AND lease_id=? AND revision=?`,
           [
+            observed.first,
+            observed.flips,
+            observed.since,
             status,
             failures,
             latency,
@@ -112,11 +118,12 @@ export function createMonitorService(ctx: Context): MonitorService {
           ],
         )
         if (!updated) return false
+        const sampleId = randomUUID()
         await q.run(
           `INSERT INTO monitor_results(id,monitor_id,at,status,ok,latency_ms,message,code,certificate_days,attempts)
       VALUES(?,?,?,?,?,?,?,?,?,?)`,
           [
-            randomUUID(),
+            sampleId,
             job.id,
             at,
             status,
@@ -128,15 +135,28 @@ export function createMonitorService(ctx: Context): MonitorService {
             attempts,
           ],
         )
+        if (result.trace?.length)
+          await q.run('INSERT INTO sample_diagnostics(sample_id,trace) VALUES(?,?)', [
+            sampleId,
+            JSON.stringify(result.trace),
+          ])
         await metrics.record(q, job.id, at, { ...result, latencyMs: latency })
         // A dispatcher may have already observed PENDING on maintenance exit.
         // Recheck deferred work once the first definitive observation commits.
         if (row.status === 'PENDING' && status !== 'PENDING')
           await ctx.references.recheckWindows(q, [row.id], at)
+        if (row.flapping_since !== observed.since) {
+          flapChanged = true
+          await q.run(
+            'UPDATE alert_work SET due_at=? WHERE incident_id IN (SELECT id FROM incidents WHERE monitor_id=?) AND due_at>?',
+            [at, row.id, at],
+          )
+        }
         if (status !== row.status || !result.ok || status === 'DEGRADED' || row.failures > 0) {
           await journal.append(q, {
             monitorId: row.id,
             previous: row.status,
+            firstFailureAt: observed.first ?? at,
             status,
             at,
             failures,
@@ -146,7 +166,10 @@ export function createMonitorService(ctx: Context): MonitorService {
         }
         return true
       })
-      if (committed) publish(job.id)
+      if (committed) {
+        publish(job.id)
+        if (flapChanged) bus.emit('incidents')
+      }
       return committed
     },
     async release(job, due) {

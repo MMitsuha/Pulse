@@ -39,7 +39,7 @@ it('unloads only the selected channel, aborts its in-flight delivery and permits
 })
 
 const privateFields: Record<Channel, string[]> = {
-  telegram: ['token'],
+  telegram: ['token', 'webhookSecret'],
   discord: ['url'],
   email: ['user', 'password'],
   webhook: ['url', 'token'],
@@ -55,9 +55,11 @@ describe.each(channels)('%s configuration', (id) => {
   it('declares localized fields, capabilities and sensitive values', () => {
     const notifier = provider(id)
     expect(notifier.capabilities).toContain('text')
-    expect(notifier.capabilities.every((capability) => ['text', 'markdown'].includes(capability))).toBe(
-      true,
-    )
+    expect(
+      notifier.capabilities.every((capability) =>
+        (id === 'telegram' ? ['text', 'buttons', 'update'] : ['text', 'markdown']).includes(capability),
+      ),
+    ).toBe(true)
     const { fields } = notifier
     const keys = fields.map((field) => field.key)
     expect(new Set(keys).size).toBe(keys.length)

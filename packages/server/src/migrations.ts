@@ -120,6 +120,22 @@ export async function migrate(db: Database) {
         lease_id TEXT, lease_until BIGINT, revision INTEGER,
         UNIQUE(monitor_id,region))`,
     ],
+    [
+      'ALTER TABLE monitors ADD COLUMN first_failure_at BIGINT',
+      "ALTER TABLE monitors ADD COLUMN flips TEXT NOT NULL DEFAULT '[]'",
+      'ALTER TABLE monitors ADD COLUMN flapping_since BIGINT',
+      'ALTER TABLE incidents ADD COLUMN first_failure_at BIGINT',
+      'ALTER TABLE incidents ADD COLUMN notified_at BIGINT',
+      'ALTER TABLE incidents ADD COLUMN muted_until BIGINT',
+      `UPDATE incidents SET notified_at=(SELECT MIN(d.sent_at) FROM deliveries d JOIN delivery_sources s ON d.id=s.delivery_id WHERE s.incident_id=incidents.id AND d.status='sent' AND d.kind NOT IN ('manual','resolved','recovery'))`,
+      'CREATE TABLE sample_diagnostics (sample_id TEXT PRIMARY KEY REFERENCES monitor_results(id) ON DELETE CASCADE, trace TEXT NOT NULL)',
+      `CREATE TABLE agents (id TEXT PRIMARY KEY, name TEXT NOT NULL UNIQUE, token_hash TEXT UNIQUE NOT NULL, created_at BIGINT NOT NULL, reported_at BIGINT, interval_sec INTEGER NOT NULL, auto_sync INTEGER NOT NULL, created_by TEXT NOT NULL, events TEXT NOT NULL DEFAULT '[]', snapshot TEXT)`,
+      'CREATE TABLE agent_monitors (monitor_id TEXT PRIMARY KEY REFERENCES monitors(id) ON DELETE CASCADE,agent_id TEXT NOT NULL,resource TEXT NOT NULL)',
+      'CREATE INDEX agents_by_monitor ON agent_monitors(agent_id,resource)',
+      `CREATE TABLE telegram_messages (channel_id TEXT NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE, incident_id TEXT NOT NULL REFERENCES incidents(id) ON DELETE CASCADE, rule_id TEXT NOT NULL, target TEXT NOT NULL, message_id BIGINT NOT NULL, updated_at BIGINT NOT NULL, PRIMARY KEY(channel_id,incident_id,rule_id,message_id))`,
+      'CREATE TABLE telegram_updates (channel_id TEXT NOT NULL REFERENCES notification_channels(id) ON DELETE CASCADE, update_id BIGINT NOT NULL, at BIGINT NOT NULL, PRIMARY KEY(channel_id,update_id))',
+      'CREATE TABLE monitor_manifests (name TEXT PRIMARY KEY, monitor_id TEXT UNIQUE NOT NULL REFERENCES monitors(id) ON DELETE CASCADE, revision TEXT, applied_at BIGINT NOT NULL)',
+    ],
   ]
   await db.tx(async (q) => {
     if (db.dialect === 'postgres') await q.one('SELECT pg_advisory_xact_lock(68072001)')

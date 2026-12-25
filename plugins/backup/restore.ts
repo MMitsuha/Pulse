@@ -6,6 +6,7 @@ import type { Snapshot } from './snapshot'
 // All other operational tables have cascading foreign keys to these roots.
 // Existing accounts, the instance vault check and audit log must stay intact.
 const businessTables = [
+  'agents',
   'monitor_templates',
   'monitors',
   'notification_channels',
@@ -36,6 +37,11 @@ export async function restoreSnapshot(
         throw new Problem(409, 'backup_target_not_empty')
     }
     const now = Date.now()
+    for (const { id, name, intervalSec, autoSync } of data.agents)
+      await q.run(
+        'INSERT INTO agents(id,name,interval_sec,auto_sync,created_at,token_hash,created_by) VALUES(?,?,?,?,?,?,?)',
+        [id, name, intervalSec, +autoSync, now, digest(secret()), actor],
+      )
     for (const { id, ...preset } of data.monitorTemplates)
       await q.run('INSERT INTO monitor_templates(id,name,definition) VALUES(?,?,?)', [
         id,
@@ -85,6 +91,12 @@ export async function restoreSnapshot(
           push.has(id) ? digest(secret()) : null,
         ],
       )
+      if (provider === 'agent')
+        await q.run('INSERT INTO agent_monitors(monitor_id,agent_id,resource) VALUES(?,?,?)', [
+          id,
+          String(config.agentId),
+          String(config.resource),
+        ])
       for (const window of windows) {
         await q.run(
           'INSERT INTO maintenance_windows(id,monitor_id,title,starts_at,ends_at) VALUES(?,?,?,?,?)',
@@ -116,6 +128,7 @@ export async function restoreSnapshot(
     }
   })
   return {
+    agents: data.agents.length,
     monitors: data.monitors.length,
     heartbeats: push.size,
     channels: data.channels.length,

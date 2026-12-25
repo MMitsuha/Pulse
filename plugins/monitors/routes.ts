@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
+import { agentRoutes } from './agents'
+import { changeRoutes } from './changes'
 import { changeMaintenance, syncMaintenance } from './maintenance'
 import { certificateRoutes } from './certificates'
 import { monitorTemplateRoutes } from './templates'
@@ -61,7 +63,12 @@ export function monitorRoutes(ctx: Context) {
     bus.emit('changed', 'monitors', id)
     bus.emit('results')
   }
-  async function save(user: Principal, body: unknown, existingId?: string): Promise<MonitorSaved> {
+  async function save(
+    user: Principal,
+    body: unknown,
+    existingId?: string,
+    within?: Query,
+  ): Promise<MonitorSaved & { resetJob?: boolean }> {
     const {
       name,
       provider,
@@ -78,13 +85,14 @@ export function monitorRoutes(ctx: Context) {
     const plugin = requireValue(providers.monitors.get(provider), 'provider_unavailable')
     const id = existingId ?? randomUUID()
     const pushKey = plugin.push && !existingId ? secret() : undefined
-    const resetJob = await db.tx(async (q) => {
+    const persist = async (q: Query) => {
       await validateDependencies(q, id, definition.dependsOn ?? [], db.dialect)
       const now = Date.now()
       const prev = existingId ? await getRow(q, existingId) : undefined
       if (prev && prev.provider !== provider) throw new Problem(409, 'provider_immutable')
       const previous = prev ? settings(prev) : undefined
       if (!definition.dependsOn && previous?.dependsOn) definition.dependsOn = previous.dependsOn
+      if (definition.flap === undefined && previous?.flap) definition.flap = previous.flap
       const accessChanged =
         definition.allowPrivate !== (previous?.allowPrivate ?? false) ||
         definition.allowReserved !== (previous?.allowReserved ?? false)
@@ -147,6 +155,19 @@ export function monitorRoutes(ctx: Context) {
         nextDue(windows, now, plugin.push && !prev ? now + definition.intervalSec * 1000 + 1 : now)
       if (prev && previous) {
         const old = previous
+        const flapChanged = JSON.stringify(old.flap ?? null) !== JSON.stringify(definition.flap ?? null)
+        if (reset)
+          await q.run(
+            "UPDATE monitors SET first_failure_at=NULL,flips='[]',flapping_since=NULL WHERE id=?",
+            [id],
+          )
+        else if (flapChanged)
+          await q.run("UPDATE monitors SET flips='[]',flapping_since=NULL WHERE id=?", [id])
+        if ((reset || flapChanged) && prev.flapping_since != null)
+          await q.run(
+            'UPDATE alert_work SET due_at=? WHERE incident_id IN (SELECT id FROM incidents WHERE monitor_id=?) AND due_at>?',
+            [now, id, now],
+          )
         const scheduleChanged =
           reschedule ||
           old.intervalSec !== definition.intervalSec ||
@@ -230,6 +251,14 @@ export function monitorRoutes(ctx: Context) {
         )
         await replaceWindows(q, id, windows)
       }
+      if (provider === 'agent' && changedProbe) {
+        const agent = await q.one('SELECT id FROM agents WHERE id=?', [String(normalized.agentId)])
+        if (!agent) throw new Problem(400, 'agent_missing')
+        await q.run(
+          'INSERT INTO agent_monitors(monitor_id,agent_id,resource) VALUES(?,?,?) ON CONFLICT(monitor_id) DO UPDATE SET agent_id=excluded.agent_id,resource=excluded.resource',
+          [id, String(normalized.agentId), String(normalized.resource)],
+        )
+      }
       if (!prev || status !== prev.status)
         await journal.append(q, {
           monitorId: id,
@@ -241,12 +270,17 @@ export function monitorRoutes(ctx: Context) {
           message: prev ? 'Monitor updated' : 'Monitor created',
         })
       return true
-    })
+    }
+    if (within) return { id, pushKey, resetJob: await persist(within) }
+    const resetJob = await db.tx(persist)
     if (resetJob) bus.emit('cancel', id)
     bus.emit('changed', 'monitors', id)
     bus.emit('results')
+    bus.emit('incidents')
     return { id, pushKey }
   }
+  agentRoutes(ctx, save)
+  changeRoutes(ctx, save)
   api.route(ctx, 'GET', '/monitors', 'read', ({ user }) =>
     readMonitors(db, ctx.metrics, providers, vault, auth.allowed(user, 'monitors:write')),
   )
@@ -264,8 +298,8 @@ export function monitorRoutes(ctx: Context) {
       )[0],
     ),
   )
-  api.route(ctx, 'GET', '/monitors/:id/results', 'read', ({ params, query }) =>
-    readSamples(db, params.id, query),
+  api.route(ctx, 'GET', '/monitors/:id/results', 'read', ({ params, query, user }) =>
+    readSamples(db, params.id, query, auth.allowed(user, 'monitors:write')),
   )
   api.route(ctx, 'POST', '/monitors', 'monitors:write', ({ user, body }) => save(user!, body))
   api.route(ctx, 'PUT', '/monitors/:id', 'monitors:write', ({ user, body, params }) =>
@@ -325,7 +359,7 @@ export function monitorRoutes(ctx: Context) {
         modified.push(id)
         const status = controlState(pause, maintenance)
         await q.run(
-          `UPDATE monitors SET paused=?,status=?,failures=0,changed_at=?,due_at=?,revision=revision+1,
+          `UPDATE monitors SET paused=?,status=?,first_failure_at=NULL,flips='[]',flapping_since=NULL,failures=0,changed_at=?,due_at=?,revision=revision+1,
        lease_id=NULL,lease_until=NULL,message=NULL WHERE id=?`,
           [+pause, status, now, maintenance ?? now, id],
         )

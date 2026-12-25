@@ -11,11 +11,11 @@ export const outboxPlugin = definePlugin({
   version: '1.0.0',
   kind: 'service',
   protected: true,
-  inject: ['api', 'db', 'bus'],
+  inject: ['api', 'db', 'bus', 'vault'],
   fields: [],
   apply(ctx) {
     const { db, api, bus } = ctx
-    const outbox = createOutbox(db)
+    const outbox = createOutbox(db, ctx.vault)
     ctx.provide('outbox', outbox)
     api.route(ctx, 'GET', '/deliveries', 'read', async ({ query, user }) => {
       const rows = await listDeliveries(db, query)

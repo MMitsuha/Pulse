@@ -12,6 +12,7 @@ export interface Network {
   request(
     url: string,
     options: {
+      phase?: import('@pulse/types').HttpPhase
       signal: AbortSignal
       method?: string
       headers?: Record<string, string>
@@ -21,6 +22,7 @@ export interface Network {
   ): Promise<{ status: number; body: string; headers: Record<string, string | undefined> }>
 }
 export interface CheckInput {
+  trace?: import('@pulse/types').HttpPhase[]
   monitorId?: string
   config: Config
   signal: AbortSignal
@@ -31,6 +33,7 @@ export interface CheckInput {
   intervalSec: number
 }
 export interface CheckResult {
+  trace?: import('@pulse/types').HttpPhase[]
   ok: boolean
   degraded?: boolean
   message: string
@@ -53,6 +56,17 @@ export interface NotificationMessage {
   format: 'text' | 'markdown'
 }
 export interface SendInput {
+  telegram?: {
+    incidentId: string
+    monitorId: string
+    language?: 'zh' | 'en'
+    closed: boolean
+    recovered?: boolean
+    messageId?: number
+    messageIds?: number[]
+    record: (messageId: number) => void
+    remove?: (messageId: number) => void
+  }
   config: Config
   signal: AbortSignal
   network: Network

@@ -1,3 +1,4 @@
+import { TelegramBindings, WebhookControl } from './telegram'
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { Cable, CheckCircle, Send, Pencil, Trash2, Plus, PauseCircle, ChevronRight } from 'lucide-react'
@@ -121,7 +122,11 @@ function ChannelEditor({
             </div>
             <SchemaForm
               key={provider.id}
-              fields={provider.fields}
+              fields={
+                provider.id === 'telegram'
+                  ? provider.fields.filter((f) => f.key !== 'bindings')
+                  : provider.fields
+              }
               values={config}
               set={(next) => {
                 if (item && provider.fields.some((f) => f.destination && next[f.key] !== config[f.key]))
@@ -132,6 +137,7 @@ function ChannelEditor({
               clear={clear}
               onClear={setClear}
             />
+            {provider.id === 'telegram' && <TelegramBindings config={config} set={setConfig} />}
             <CheckBox checked={enabled} onChange={setEnabled}>
               {t('启用此渠道', 'Enable this channel')}
             </CheckBox>
@@ -232,6 +238,10 @@ export function Channels({ openLog }: { openLog: () => void }) {
                         : t('插件未启用', 'Plugin off')}
                   </span>
                 </div>
+                {admin &&
+                  item.provider === 'telegram' &&
+                  available &&
+                  item.configuredSecrets.includes('webhookSecret') && <WebhookControl id={item.id} />}
                 {admin && (
                   <div className="spread border-t pt-3">
                     <Button

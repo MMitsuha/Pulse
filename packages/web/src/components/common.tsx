@@ -14,6 +14,15 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { cn } from '../lib/utils'
 
 const errors: Record<string, [string, string]> = {
+  telegram_settings: [
+    '请先填写 HTTPS 来源、校验密钥并绑定用户',
+    'Set HTTPS origin, webhook secret and bindings first',
+  ],
+  telegram_rejected: ['Telegram 拒绝了设置，请检查机器人与地址', 'Telegram rejected this webhook'],
+  agent_missing: ['找不到服务器，请核对 ID', 'Unknown agent ID'],
+  invalid_manifest: ['YAML 格式或资源定义不正确', 'Invalid YAML or resource definition'],
+  preview_stale: ['监控配置已变化，请重新预览', 'Settings changed. Preview again.'],
+  manifest_conflict: ['资源标识重复或冲突', 'Resource key is already bound'],
   template_name_taken: ['此模板名称已被使用', 'This template name is already in use'],
   probe_region_taken: ['该监控已有同名地域', 'This region already exists for the monitor'],
   probe_limit: ['每个监控最多添加 32 个地域', 'Up to 32 regions per monitor'],

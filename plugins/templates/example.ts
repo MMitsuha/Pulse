@@ -13,6 +13,8 @@ export function example(scenario: NotificationScenario, language: NotificationLa
     'monitor.name': 'Checkout API',
     'monitor.group': 'Production',
     'incident.id': 'example-001',
+    'incident.firstFailureAt': new Date(started).toISOString(),
+    'incident.detectedAt': new Date(started).toISOString(),
     'incident.startedAt': new Date(started).toISOString(),
     'incident.duration': minutes + 'm 0s',
     severity: degraded ? 'Warning' : 'Critical',

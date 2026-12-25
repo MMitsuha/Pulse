@@ -28,6 +28,7 @@ export interface Auth {
   initialized(): Promise<boolean>
 }
 export interface ApiRequest {
+  telegramSecret?: string
   body: unknown
   params: Record<string, string>
   query: URLSearchParams

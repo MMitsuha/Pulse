@@ -8,6 +8,10 @@ interface Row {
   monitor_name: string
   severity: Severity
   status: Incident['status']
+  first_failure_at: number | null
+  notified_at: number | null
+  muted_until: number | null
+  flapping_since: number | null
   started_at: number
   updated_at: number
   ended_at: number | null
@@ -21,7 +25,7 @@ interface Row {
   current_status: Status
   definition: string
 }
-const join = `SELECT i.*,m.name AS monitor_name,m.status AS current_status,m.definition FROM incidents i JOIN monitors m ON m.id=i.monitor_id`
+const join = `SELECT i.*,m.flapping_since,m.name AS monitor_name,m.status AS current_status,m.definition FROM incidents i JOIN monitors m ON m.id=i.monitor_id`
 function model(r: Row): Incident {
   return {
     id: r.id,
@@ -29,6 +33,12 @@ function model(r: Row): Incident {
     monitorName: r.monitor_name,
     status: r.status,
     severity: r.severity,
+    firstFailureAt: r.first_failure_at,
+    detectedAt: r.started_at,
+    notifiedAt: r.notified_at,
+    mutedUntil: r.muted_until,
+    recoveredAt: r.resolution === 'recovered' ? r.ended_at : null,
+    resolvedAt: r.ended_at,
     startedAt: r.started_at,
     updatedAt: r.updated_at,
     endedAt: r.ended_at,
@@ -44,7 +54,12 @@ function model(r: Row): Incident {
 export const load: Incidents['load'] = async (q, id) => {
   const row = await q.one<Row>(join + ' WHERE i.id=?', [id])
   return row
-    ? { incident: model(row), monitor: JSON.parse(row.definition), current: row.current_status }
+    ? {
+        incident: model(row),
+        monitor: JSON.parse(row.definition),
+        current: row.current_status,
+        flappingSince: row.flapping_since,
+      }
     : undefined
 }
 export async function list(q: Query, query: URLSearchParams) {
@@ -86,9 +101,9 @@ export async function applyEvent(q: Query, e: MonitorEvent) {
     const count = e.status === 'DOWN' ? e.failures : consecutive ? issue.failures + 1 : 1
     if (!issue) {
       await q.run(
-        `INSERT INTO incidents(id,monitor_id,status,severity,started_at,updated_at,failures,message,last_status)
-     VALUES(?,?,'open',?,?,?,?,?,?)`,
-        [id, e.monitorId, e.severity, e.at, e.at, count, e.message, e.status],
+        `INSERT INTO incidents(id,monitor_id,status,severity,started_at,updated_at,failures,message,last_status,first_failure_at)
+     VALUES(?,?,'open',?,?,?,?,?,?,?)`,
+        [id, e.monitorId, e.severity, e.at, e.at, count, e.message, e.status, e.firstFailureAt ?? e.at],
       )
       await note(q, id, 'opened', e.at, e.message)
     } else {

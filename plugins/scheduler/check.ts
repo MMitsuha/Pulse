@@ -15,6 +15,7 @@ async function attempt(
   const now = Date.now()
   if (job.windows.some((w) => w.startsAt > job.claimedAt && w.startsAt <= now))
     throw new DOMException('Maintenance', 'AbortError')
+  const trace: import('@pulse/types').HttpPhase[] = []
   const timeout = AbortSignal.timeout(job.timeoutMs)
   const signal = AbortSignal.any([parent, timeout])
   const start = performance.now()
@@ -27,6 +28,7 @@ async function attempt(
     signal.throwIfAborted()
     const result = await Promise.race([
       provider.check({
+        trace,
         monitorId: job.id,
         signal,
         network,
@@ -52,11 +54,13 @@ async function attempt(
       throw new Error('invalid_check_result')
     return {
       ...result,
+      trace: trace.length ? trace : undefined,
       latencyMs: Math.max(0, Math.round(result.latencyMs ?? performance.now() - start)),
     }
   } catch {
     parent.throwIfAborted()
     return {
+      trace: trace.length ? trace : undefined,
       ok: false,
       message: timeout.aborted ? 'Check timed out' : 'Check failed',
       latencyMs: Math.round(performance.now() - start),

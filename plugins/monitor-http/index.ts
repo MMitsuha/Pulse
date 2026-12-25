@@ -1,3 +1,4 @@
+import { parseJourney, runJourney } from './journey'
 import { defineMonitor, Problem, type Field } from '@pulse/sdk'
 import { networkCheck, validator } from '../monitor-common/probe'
 import { matchesCondition, parseCondition } from './condition'
@@ -99,6 +100,19 @@ const fields: Field[] = [
       zh: '用点分隔路径，支持 eq、ne、exists、contains、gt、gte、lt、lte。exists 无需 value。',
     },
   },
+  {
+    key: 'journey',
+    type: 'json',
+    secret: true,
+    advanced: true,
+    label: { zh: '组合断言与后续步骤', en: 'Assertions and steps' },
+    placeholder:
+      '{"assertions":{"all":[{"header":"content-type","contains":"json"}]},"steps":[{"path":"/ready"}]}',
+    description: {
+      zh: '同源 GET，最多 9 个后续步骤。支持 all / any、响应头、大小、JSON 和 Schema。',
+      en: 'Up to 9 same-origin GET steps. Use all / any, headers, size, JSON and schema.',
+    },
+  },
 ]
 
 function acceptedCodes(value: unknown) {
@@ -134,6 +148,9 @@ const validate = validator(fields, (values) => {
       throw new Problem(400, 'invalid_field', 'redirectOrigin')
     redirectOrigin = dest.origin
   }
+  const journey = parseJourney(values.journey)
+  if (journey && (method === 'HEAD' || redirectOrigin))
+    throw new Problem(400, 'invalid_field', 'journey')
   const jsonCondition = parseCondition(values.jsonCondition)
   return {
     url: endpoint(values.url),
@@ -144,6 +161,7 @@ const validate = validator(fields, (values) => {
     headers: requestHeaders(values.headers),
     ...(body && { body }),
     ...(keyword && { keyword }),
+    ...(journey && { journey }),
     ...(jsonCondition && { jsonCondition }),
   }
 })
@@ -153,12 +171,40 @@ export const httpPlugin = defineMonitor({
   name: 'HTTP / HTTPS',
   fields,
   validate,
-  check: networkCheck(validate, 'HTTP request failed', async ({ config, network, signal }) => {
+  check: networkCheck(validate, 'HTTP request failed', async ({ config, network, signal, trace }) => {
     const { url, method, headers, body, keyword, jsonCondition, statusCodes } = config
     const origin = new URL(url).origin
     let options = { method, headers, body, signal, maxBytes: 1024 * 1024 }
     let current = url
-    let response = await network.request(current, options)
+    async function request(url: string, step: number, hop = 0) {
+      const phase: import('@pulse/types').HttpPhase = {
+        step,
+        hop,
+        dnsMs: 0,
+        tcpMs: 0,
+        tlsMs: 0,
+        ttfbMs: 0,
+        downloadMs: 0,
+        totalMs: 0,
+        bytes: 0,
+      }
+      const started = performance.now()
+      trace?.push(phase)
+      try {
+        const response = await network.request(url, {
+          ...(step === 1 ? options : { method: 'GET', headers, signal, maxBytes: 1024 * 1024 }),
+          phase,
+        })
+        phase.code = response.status
+        return response
+      } catch (error) {
+        phase.failed = true
+        throw error
+      } finally {
+        phase.totalMs = Math.round((performance.now() - started) * 100) / 100
+      }
+    }
+    let response = await request(current, 1)
     for (
       let step = 0;
       config.maxRedirects &&
@@ -178,7 +224,7 @@ export const httpPlugin = defineMonitor({
       if (dest.origin !== origin) options = { ...options, headers: {} }
       dest.hash = ''
       current = endpoint(dest.href)
-      response = await network.request(current, options)
+      response = await request(current, 1, step + 1)
     }
     const code = response.status
     const accepted = statusCodes.split(',').some((range) => {
@@ -190,6 +236,7 @@ export const httpPlugin = defineMonitor({
       return { ok: false, code, message: 'Required keyword missing' }
     if (jsonCondition && !matchesCondition(response.body, jsonCondition))
       return { ok: false, code, message: 'JSON condition failed' }
+    if (config.journey) return runJourney(config.journey, response, origin, request)
     return { ok: true, code, message: 'HTTP check passed' }
   }),
 })

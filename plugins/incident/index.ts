@@ -65,6 +65,27 @@ export const incidentPlugin = definePlugin({
       bus.emit('changed', 'incidents', params.id)
       return entry
     })
+    api.route(ctx, 'GET', '/incidents/metrics', 'read', async () => {
+      const row = await db.one<Record<string, number | null>>(
+        `SELECT COUNT(*) total,AVG(started_at-first_failure_at) detect,
+       AVG(acknowledged_at-started_at) ack, AVG(notified_at-started_at) delay,
+       AVG(CASE WHEN resolution='recovered' THEN ended_at-COALESCE(first_failure_at,started_at) END) recovery,
+       AVG(CASE WHEN acknowledged_at IS NULL THEN 0.0 ELSE 100.0 END) ack_rate,
+       AVG(CASE WHEN ended_at IS NOT NULL THEN CASE WHEN resolution='recovered' THEN 100.0 ELSE 0.0 END END) auto_rate
+       FROM incidents WHERE started_at>=? AND started_at<=?`,
+        [Date.now() - 30 * 86400000, Date.now()],
+      )
+      const metric = (k: string) => (row?.[k] == null ? null : Math.round(Number(row[k])))
+      return {
+        total: metric('total'),
+        mttdMs: metric('detect'),
+        mttaMs: metric('ack'),
+        mttrMs: metric('recovery'),
+        notificationDelayMs: metric('delay'),
+        ackRate: metric('ack_rate'),
+        autoRecoveryRate: metric('auto_rate'),
+      }
+    })
     api.route(ctx, 'GET', '/incidents/:id', 'read', ({ params }) =>
       db.tx(async (q) => {
         const { incident } = requireValue(await load(q, params.id))

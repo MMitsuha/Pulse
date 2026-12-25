@@ -7,6 +7,7 @@ import { useI18n } from '../../lib/i18n'
 import { Failure, FormActions, IconButton, Modal } from '../../components/common'
 import { Button } from '../../components/ui/button'
 
+import { ChangeButton } from './changes'
 import { MaintenanceAction } from './maintenance'
 
 type Action = 'pause' | 'resume' | 'delete' | 'check'
@@ -91,6 +92,18 @@ export function BulkActions({
           <span className="mr-2 font-medium">
             {ids.length} {t('项已选', 'selected')}
           </span>
+          {monitors && <ChangeButton monitors={monitors} done={clear} />}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={
+              op.isPending || monitors?.some((m) => m.status === 'PAUSED' || m.status === 'MAINTENANCE')
+            }
+            onClick={() => op.mutate('check')}
+          >
+            <RefreshCw />
+            {t('立即检测', 'Check now')}
+          </Button>
           {monitors && <MaintenanceAction monitors={monitors} done={clear} disabled={op.isPending} />}
           <Button size="sm" disabled={op.isPending} variant="outline" onClick={() => op.mutate('pause')}>
             <Pause />

@@ -4,6 +4,8 @@ const { dependencies } = JSON.parse(await readFile('package.json', 'utf8'))
 for (const [source, name] of [
   ['index', 'pulse'],
   ['probe', 'probe'],
+  ['agent', 'agent'],
+  ['sync', 'sync'],
 ])
   await build({
     entryPoints: ['apps/pulse/src/' + source + '.ts'],

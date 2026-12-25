@@ -56,6 +56,7 @@ export const statisticsPlugin = definePlugin({
           "DELETE FROM metrics WHERE (period='hour' AND bucket<?) OR (period='day' AND bucket<?)",
           [now - 90 * day, now - dailyRetentionMs],
         )
+        await db.run('DELETE FROM telegram_updates WHERE at<?', [now - 7 * day])
         await db.run('DELETE FROM sessions WHERE expires_at<=?', [now])
       },
     }

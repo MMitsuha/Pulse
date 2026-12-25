@@ -27,6 +27,7 @@ import {
 import { Input } from '../../components/ui/input'
 import { Button } from '../../components/ui/button'
 import { SchemaForm, fieldDefaults, fieldValues } from '../../components/schema-form'
+import { FlapFields } from './flapping'
 import { DependencyFields } from './dependencies'
 
 export function PushKey({ secret, onClose }: { secret: string; onClose: () => void }) {
@@ -190,6 +191,7 @@ function Editor({ providers, monitor, preset, onClose }: EditorProps & { provide
   )
   const [clear, setClear] = useState<string[]>([])
   const [windows, setWindows] = useState<Maintenance[]>(monitor?.windows ?? [])
+  const [flap, setFlap] = useState<Monitor['flap']>(monitor?.flap)
   const [dependsOn, setDependsOn] = useState(monitor?.dependsOn ?? [])
   const mutation = useMutation({
     mutationFn: async (form: FormData) => {
@@ -216,6 +218,7 @@ function Editor({ providers, monitor, preset, onClose }: EditorProps & { provide
         severity: form.get('severity'),
         policyId: form.has('policyId') ? form.get('policyId') || null : (monitor?.policyId ?? null),
         windows,
+        flap,
         dependsOn,
         expectedWindows: monitor?.windows,
       }
@@ -410,6 +413,7 @@ function Editor({ providers, monitor, preset, onClose }: EditorProps & { provide
               </Field>
             </div>
           </section>
+          <FlapFields value={flap} onChange={setFlap} />
           <DependencyFields id={monitor?.id} value={dependsOn} onChange={setDependsOn} />
           <MaintenanceFields windows={windows} set={setWindows} />
         </div>

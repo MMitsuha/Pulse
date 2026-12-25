@@ -9,6 +9,12 @@ export interface Incident {
   monitorName: string
   status: (typeof incidentStates)[number]
   severity: Severity
+  firstFailureAt?: number | null
+  notifiedAt?: number | null
+  mutedUntil?: number | null
+  recoveredAt?: number | null
+  detectedAt?: number
+  resolvedAt?: number | null
   startedAt: number
   updatedAt: number
   endedAt: number | null
@@ -178,6 +184,8 @@ export interface TemplateVars {
   'monitor.group'?: string
   'incident.id': string
   'incident.duration': string
+  'incident.firstFailureAt'?: string
+  'incident.detectedAt'?: string
   'incident.startedAt': string
   status: string
   severity: string
@@ -187,6 +195,8 @@ export interface TemplateVars {
   /** Internal context for built-in messages. Never exposed to template expressions. */
   builtIn?: {
     language?: NotificationLanguage
+    firstFailureAt?: string
+    flapping?: boolean
     lastStatus: Status
     reason: string
     endedAt?: string
@@ -201,6 +211,8 @@ export const templateVariables = [
   'monitor.group',
   'incident.id',
   'incident.duration',
+  'incident.firstFailureAt',
+  'incident.detectedAt',
   'incident.startedAt',
   'status',
   'severity',

@@ -55,6 +55,9 @@ const zhLabels = new Map([
   ['No ICMP reply', '未收到 ICMP 响应'],
   ['ICMP probe unavailable', 'ICMP 探测不可用'],
   ['Heartbeat overdue', '心跳超时'],
+  ['Agent offline', '服务器代理离线'],
+  ['Resource missing', '监控资源未找到'],
+  ['Step URL rejected', '后续步骤地址被拒绝'],
 ])
 
 // Built-in probes report a successful check even when its duration triggers degradation.
@@ -124,11 +127,15 @@ function builtIn(vars: TemplateVars) {
     `${count} consecutive ${degraded ? 'degraded' : 'failed'} check${count === '1' ? '' : 's'}`,
   )
   const lines = [closed ? outcome : event + ' · ' + state]
+  if (vars.builtIn?.flapping) lines.push(t('服务频繁抖动', 'Service flapping'))
   const cause = reason(vars, zh)
   if (cause && (!closed || vars.builtIn))
     lines.push((closed ? t('此前异常', 'Last issue') : t('异常原因', 'Reason')) + ' · ' + cause)
   lines.push(t('持续 ', 'Duration ') + elapsed + ' · ' + streak)
-  lines.push(t('开始时间', 'Started') + ' · ' + utc(vars['incident.startedAt']))
+  if (vars.builtIn?.firstFailureAt) {
+    lines.push(t('首次异常', 'First failure') + ' · ' + utc(vars.builtIn.firstFailureAt))
+    lines.push(t('确认故障', 'Detected') + ' · ' + utc(vars['incident.startedAt']))
+  } else lines.push(t('开始时间', 'Started') + ' · ' + utc(vars['incident.startedAt']))
   if (closed && vars.builtIn?.endedAt)
     lines.push(
       (recovered ? t('恢复时间', 'Recovered') : t('解决时间', 'Resolved')) +

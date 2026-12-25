@@ -65,6 +65,13 @@ export const monitorBatchSchema = z.union([
   }),
 ])
 export type MonitorBatch = z.infer<typeof monitorBatchSchema>
+export const flapSchema = z.strictObject({
+  windowSec: z.number().int().min(10).max(86400).default(900),
+  changes: z.number().int().min(2).max(100).default(4),
+  stableSec: z.number().int().min(5).max(86400).default(300),
+  suppress: z.boolean().default(true),
+})
+export type FlapSettings = z.infer<typeof flapSchema>
 export const monitorSchema = z.object({
   name: z.string().trim().min(1).max(120),
   provider: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
@@ -86,6 +93,7 @@ export const monitorSchema = z.object({
   group: z.string().trim().max(80).default(''),
   severity: z.enum(levels).default('Critical'),
   policyId: z.string().uuid().nullable().default(null),
+  flap: flapSchema.nullable().optional(),
   dependsOn: z.array(z.string().uuid()).max(20).optional(),
   windows: z.array(windowSchema).max(maintenanceLimit).default([]),
 })
@@ -109,10 +117,29 @@ export interface Monitor extends MonitorSettings {
   heartbeatAt: number | null
   message: string | null
   windows: Maintenance[]
+  flapping?: boolean
+  flappingSince?: number | null
+  transitions?: number
   uptime: number | null
   recent: Array<{ at: number; ok: boolean; status: Status }>
 }
+export interface HttpPhase {
+  step: number
+  hop: number
+  dnsMs: number
+  tcpMs: number
+  tlsMs: number
+  ttfbMs: number
+  downloadMs: number
+  totalMs: number
+  bytes: number
+  code?: number
+  protocol?: string
+  address?: string
+  failed?: boolean
+}
 export interface Sample {
+  trace?: HttpPhase[]
   id: string
   status: Status
   at: number
@@ -142,6 +169,7 @@ export interface OverviewData extends History {
   total: number
 }
 export interface MonitorEvent {
+  firstFailureAt?: number
   configuration?: boolean
   monitorId: string
   previous: Status

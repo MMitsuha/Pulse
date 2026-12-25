@@ -28,7 +28,14 @@ const plugin = z.strictObject({
   enabled: z.boolean(),
   config: z.record(z.string(), z.unknown()),
 })
+const agent = z.strictObject({
+  id,
+  name: z.string().trim().min(1).max(80),
+  intervalSec: z.number().int().min(10).max(3600),
+  autoSync: z.boolean(),
+})
 const snapshot = z.strictObject({
+  agents: z.array(agent).default([]),
   monitorTemplates: z.array(monitorPresetSchema.extend({ id })).default([]),
   monitors: z.array(
     monitorSchema.omit({ authorized: true, clearSecrets: true }).extend({ id }).strict(),
@@ -79,6 +86,12 @@ export async function readSnapshot(db: Database, vault: Vault) {
       group.push({ title: row.title, startsAt: row.starts_at, endsAt: row.ends_at })
       windows.set(row.monitor_id, group)
     }
+    const agents = await read<{
+      id: string
+      name: string
+      interval_sec: number
+      auto_sync: number
+    }>('SELECT id,name,interval_sec,auto_sync FROM agents')
     const monitors = await read<Defined & WithConfig & { provider: string }>(
       'SELECT id,name,provider,config,definition FROM monitors',
     )
@@ -105,6 +118,12 @@ export async function readSnapshot(db: Database, vault: Vault) {
     }>('SELECT id,slug,title,published,definition FROM status_pages')
     try {
       return {
+        agents: agents.map(({ id, name, interval_sec, auto_sync }) => ({
+          id,
+          name,
+          intervalSec: interval_sec,
+          autoSync: !!auto_sync,
+        })),
         monitorTemplates: monitorTemplates.map(({ id, name, definition }) => ({
           ...JSON.parse(definition),
           id,
@@ -180,10 +199,13 @@ function ids(rows: { id: string }[]) {
 }
 
 function checkReferences(data: Snapshot) {
-  const monitors = ids(data.monitors),
+  const agents = ids(data.agents),
+    monitors = ids(data.monitors),
     channels = ids(data.channels),
     templates = ids(data.templates),
     policies = ids(data.policies)
+  if (new Set(data.agents.map((a) => a.name)).size !== data.agents.length)
+    throw new Problem(400, 'invalid_backup')
   ids(data.rules)
   ids(data.plugins)
   ids(data.monitorTemplates)
@@ -206,8 +228,14 @@ function checkReferences(data: Snapshot) {
   for (const rule of data.rules) {
     if (!policies.has(rule.policyId) || rule.monitorIds.some((id) => !monitors.has(id))) throw invalid
   }
-  for (const monitor of data.monitors)
+  for (const monitor of data.monitors) {
     if (monitor.policyId && !policies.has(monitor.policyId)) throw invalid
+    if (
+      monitor.provider === 'agent' &&
+      (typeof monitor.config.agentId !== 'string' || !agents.has(monitor.config.agentId))
+    )
+      throw invalid
+  }
   for (const page of data.pages) if (page.services.some((s) => !monitors.has(s.monitorId))) throw invalid
 }
 

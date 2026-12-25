@@ -8,6 +8,7 @@ import {
   type MonitorSettings,
 } from '@pulse/types'
 import { audibleAt, matches, recipientKey, escalationKey } from './timing'
+import { holdUntil } from './hold'
 import { dependencyDeadline } from './dependencies'
 
 interface RuleRow {
@@ -110,7 +111,7 @@ export const policiesPlugin = definePlugin({
           if (kind === 'recovery' && issue.current !== 'UP') return null
           if (
             await q.one(
-              'SELECT id FROM incidents WHERE monitor_id=? AND started_at>=? AND id<>? LIMIT 1',
+              'SELECT id FROM incidents WHERE monitor_id=? AND started_at>=? AND id<>? AND (ended_at IS NULL OR notified_at IS NOT NULL) LIMIT 1',
               [source.monitorId, issue.incident.startedAt, source.incidentId],
             )
           )
@@ -155,7 +156,11 @@ export const policiesPlugin = definePlugin({
         }
         const allowed = audibleAt(active, now)
         if (ended || allowed > now) return allowed
-        return Math.max(now, await dependencyDeadline(q, issue.monitor, now))
+        return Math.max(
+          now,
+          await holdUntil(q, issue, now),
+          await dependencyDeadline(q, issue.monitor, now),
+        )
       },
     }
     ctx.provide('policies', catalog)

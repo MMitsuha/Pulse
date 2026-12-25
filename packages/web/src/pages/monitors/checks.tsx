@@ -50,6 +50,58 @@ export function Checks({ data }: { data?: Sample[] }) {
             <td>
               {sample.code != null && <span className="mr-2 font-mono text-xs">{sample.code}</span>}
               <span>{messages(sample.message, lang)}</span>
+              {sample.trace?.length && (
+                <details className="mt-1">
+                  <summary className="link">
+                    {t('请求瀑布图', 'Request waterfall')} ({sample.trace.length})
+                  </summary>
+                  {sample.trace.map((p, i) => {
+                    const phases = [
+                      ['DNS', p.dnsMs],
+                      ['TCP', p.tcpMs],
+                      ['TLS', p.tlsMs],
+                      ['TTFB', p.ttfbMs],
+                      [t('下载', 'Download'), p.downloadMs],
+                    ] as const
+                    const sum = phases.reduce((s, x) => s + x[1], 0)
+                    const total = Math.max(p.totalMs, sum, 0.01)
+                    const meta = [p.address, p.protocol, p.code].filter((x) => x != null).join(' ')
+                    return (
+                      <div className="mt-2 grid gap-1 text-xs" key={i}>
+                        <p>
+                          {[
+                            '#' + p.step + '.' + p.hop,
+                            meta,
+                            p.bytes + ' B',
+                            p.totalMs + ' ms',
+                            p.failed ? t('失败', 'Failed') : '',
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                        {phases.map(([label, ms], n, items) => (
+                          <div key={label} className="grid grid-cols-[3rem_1fr_auto] items-center gap-1">
+                            <span>{label}</span>
+                            <div className="overflow-hidden rounded bg-muted">
+                              <div
+                                className="h-2 rounded bg-primary"
+                                style={{
+                                  marginLeft:
+                                    (100 * items.slice(0, n).reduce((s, x) => s + x[1], 0)) / total +
+                                    '%',
+                                  width: Math.min(100, (ms * 100) / total) + '%',
+                                  minWidth: ms > 0 ? '2px' : undefined,
+                                }}
+                              />
+                            </div>
+                            <span>{ms} ms</span>
+                          </div>
+                        ))}
+                      </div>
+                    )
+                  })}
+                </details>
+              )}
               {sample.certificateDays != null ? ' · ' + sample.certificateDays + t(' 天', ' days') : ''}
             </td>
             <td>{checkDuration(sample.latencyMs)}</td>

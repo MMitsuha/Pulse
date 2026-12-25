@@ -6,7 +6,7 @@ import { maintenanceAt, nextDue } from './state'
 async function suspend(q: Query, journal: Journal, row: MonitorRow, until: number, now: number) {
   const changedAt = row.status === 'MAINTENANCE' ? row.changed_at : now
   const changed = await q.run(
-    `UPDATE monitors SET status='MAINTENANCE',failures=0,message=NULL,changed_at=?,due_at=?,
+    `UPDATE monitors SET status='MAINTENANCE',first_failure_at=NULL,flips='[]',flapping_since=NULL,failures=0,message=NULL,changed_at=?,due_at=?,
       lease_until=NULL,lease_id=NULL WHERE id=? AND revision=? AND paused=0`,
     [changedAt, until, row.id, row.revision],
   )
@@ -39,7 +39,7 @@ export async function pending(
 ) {
   const changedAt = row.status === 'PENDING' ? row.changed_at : at
   await q.run(
-    `UPDATE monitors SET status='PENDING',changed_at=?,due_at=?,message=?,failures=?,
+    `UPDATE monitors SET status='PENDING',first_failure_at=NULL,flips='[]',flapping_since=NULL,changed_at=?,due_at=?,message=?,failures=?,
       lease_until=NULL,lease_id=NULL WHERE id=?`,
     [changedAt, due, message, failures, row.id],
   )
@@ -53,6 +53,8 @@ export async function pending(
       message: message ?? 'Maintenance ended',
       severity: settings(row).severity,
     })
+  row.first_failure_at = row.flapping_since = null
+  row.flips = '[]'
   row.status = 'PENDING'
   row.changed_at = changedAt
   row.due_at = due
@@ -151,6 +153,10 @@ export async function changeMaintenance(
       row.id,
     ],
   )
+  if (until || leaving)
+    await q.run("UPDATE monitors SET first_failure_at=NULL,flips='[]',flapping_since=NULL WHERE id=?", [
+      row.id,
+    ])
   if (changed)
     await journal.append(q, {
       monitorId: row.id,

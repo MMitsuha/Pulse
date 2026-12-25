@@ -33,7 +33,12 @@ async function snapshot(q: Query, id: string) {
     `SELECT at,ok,status,latency_ms,attempts,code,certificate_days,message FROM monitor_results
      WHERE monitor_id=? AND at>=? AND at<? AND (ok=0 OR status='DEGRADED')
      ORDER BY at DESC,id DESC LIMIT ?`,
-    [incident.monitorId, incident.startedAt, incident.endedAt ?? generatedAt + 1, limits.samples + 1],
+    [
+      incident.monitorId,
+      incident.firstFailureAt ?? incident.startedAt,
+      incident.endedAt ?? generatedAt + 1,
+      limits.samples + 1,
+    ],
   )
   // A delivery can group several incidents. Never read the shared payload or provider errors.
   const deliveries = await q.all<DeliveryRow>(
@@ -89,7 +94,7 @@ export async function incidentReport(db: Database, id: string, query: URLSearchP
     deliveries,
     notes,
   } = await db.tx((q) => snapshot(q, id), 'snapshot')
-  const durationMs = Math.max(0, (i.endedAt ?? generatedAt) - i.startedAt)
+  const durationMs = Math.max(0, (i.endedAt ?? generatedAt) - (i.firstFailureAt ?? i.startedAt))
   const duration =
     Math.floor(durationMs / 3600000) +
     t(' 小时 ', 'h ') +
@@ -142,7 +147,9 @@ export async function incidentReport(db: Database, id: string, query: URLSearchP
         [t('故障 ID', 'Incident ID'), i.id],
         [t('状态', 'Status'), status[i.status]],
         [t('等级', 'Severity'), severity[i.severity]],
+        [t('首次异常', 'First failure'), time(i.firstFailureAt ?? i.startedAt)],
         [t('开始时间', 'Started'), time(i.startedAt)],
+        [t('首次送达', 'First notified'), i.notifiedAt ? time(i.notifiedAt) : '—'],
         [t('结束时间', 'Ended'), i.endedAt === null ? t('尚未结束', 'Ongoing') : time(i.endedAt)],
         [t('持续时间', 'Duration'), duration],
         [t('确认时间', 'Acknowledged at'), time(i.acknowledgedAt)],

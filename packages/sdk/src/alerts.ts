@@ -51,6 +51,7 @@ export interface Templates {
   ): Omit<Rendered, 'severity'>
 }
 export interface Issue {
+  flappingSince?: number | null
   incident: Incident
   monitor: MonitorSettings
   current: Status

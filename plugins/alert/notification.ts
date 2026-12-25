@@ -3,7 +3,7 @@ import type { NotificationLanguage, TemplateVars } from '@pulse/types'
 
 export async function notificationDetails(
   q: Query,
-  { incident: i, monitor }: Issue,
+  { incident: i, monitor, flappingSince }: Issue,
   language?: NotificationLanguage,
 ): Promise<NonNullable<TemplateVars['builtIn']>> {
   // A delayed recovery must describe this incident's last abnormal check, never a later probe.
@@ -18,6 +18,11 @@ export async function notificationDetails(
       : undefined
   return {
     language,
+    flapping: flappingSince != null,
+    firstFailureAt:
+      i.firstFailureAt != null && i.firstFailureAt < i.startedAt
+        ? new Date(i.firstFailureAt).toISOString()
+        : undefined,
     lastStatus: i.lastStatus,
     reason: i.message,
     endedAt: i.endedAt === null ? undefined : new Date(i.endedAt).toISOString(),

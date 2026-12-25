@@ -81,6 +81,10 @@ export function createHttp(ctx: Context, publicOrigin?: string): Api {
       reply.header('Cache-Control', 'no-store, private')
     const result = await route.handler({
       user,
+      telegramSecret:
+        route.path === '/telegram/:id'
+          ? String(req.headers['x-telegram-bot-api-secret-token'] ?? '')
+          : undefined,
       body: req.body,
       params,
       query: url.searchParams,

@@ -22,6 +22,7 @@ import { MonitorEditor, PushKey } from './editor'
 import { MaintenanceSummary } from './maintenance'
 import { CheckHistory } from './check-history'
 import { SaveTemplate, useCopyMonitor } from './presets'
+import { Flapping } from './flapping'
 import { ProbePanel } from './probes'
 function Configuration({ m }: { m: Monitor }) {
   const { t, time } = useI18n()
@@ -138,6 +139,7 @@ export function MonitorDetail() {
         <div className="min-w-0">
           <div className="row flex-wrap gap-3">
             <h1 className="max-w-full text-[26px] font-semibold tracking-tight break-words">{m.name}</h1>
+            <Flapping monitor={m} />
             <State status={m.status} failures={m.failures} threshold={m.failureThreshold} />
           </div>
           <p className="subtle mt-1">

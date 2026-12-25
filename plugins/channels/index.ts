@@ -1,3 +1,4 @@
+import { telegramRoutes } from '../notifier-telegram/actions'
 import { randomUUID } from 'node:crypto'
 import {
   definePlugin,
@@ -30,9 +31,10 @@ export const channelsPlugin = definePlugin({
   name: 'Notification channels',
   kind: 'service',
   version: '1.0.0',
-  inject: ['api', 'db', 'vault', 'bus', 'providers', 'outbox'],
+  inject: ['api', 'db', 'vault', 'bus', 'providers', 'outbox', 'notifierNetwork', 'auth'],
   fields: [],
   apply(ctx) {
+    telegramRoutes(ctx)
     const { api, db, vault, bus, providers, outbox } = ctx
     const decode = (row: Row) => openChannel(vault, row.id, row.config)
     async function lockChannel(q: Query, id: string) {

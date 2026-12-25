@@ -184,6 +184,10 @@ export function messages(value: string | null, lang: 'zh' | 'en') {
         'Provider unavailable': '插件不可用',
         'WebSocket handshake failed': 'WebSocket 握手失败',
         'WebSocket handshake complete': 'WebSocket 已连接',
+        'Agent offline': '服务器代理离线',
+        'Agent online': '服务器代理在线',
+        'Resource missing': '监控资源未找到',
+        'Step URL rejected': '后续步骤地址被拒绝',
       } as Record<string, string>
     )[value] ?? value
   )

@@ -60,6 +60,19 @@ describe('database contracts', () => {
       await migrate(db)
       await db.tx(async (q) => {
         // Recreate the v6 schema in this empty, isolated fixture before seeding history.
+        for (const t of [
+          'sample_diagnostics',
+          'agent_monitors',
+          'agents',
+          'telegram_messages',
+          'telegram_updates',
+          'monitor_manifests',
+        ])
+          await q.run('DROP TABLE ' + t)
+        for (const col of ['first_failure_at', 'flips', 'flapping_since'])
+          await q.run('ALTER TABLE monitors DROP COLUMN ' + col)
+        for (const col of ['first_failure_at', 'notified_at', 'muted_until'])
+          await q.run('ALTER TABLE incidents DROP COLUMN ' + col)
         await q.run('ALTER TABLE incident_history DROP COLUMN author')
         for (const index of [
           'incidents_by_status_date',
@@ -83,7 +96,7 @@ describe('database contracts', () => {
       await migrate(db)
       await migrate(db)
       expect(await db.one('SELECT MAX(version) AS version FROM schema_migrations')).toEqual({
-        version: 8,
+        version: 9,
       })
       expect(await db.one('SELECT * FROM incident_history')).toEqual({
         id: 'h',

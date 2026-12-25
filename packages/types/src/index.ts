@@ -1,3 +1,4 @@
+export * from './agent'
 export * from './extensions'
 export * from './identity'
 export * from './monitor'

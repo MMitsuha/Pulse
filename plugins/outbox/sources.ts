@@ -109,6 +109,11 @@ export async function confirm(q: Query, id: string, lease: string, parts: Part[]
       'UPDATE alert_state SET sent_at=COALESCE(sent_at,?) WHERE incident_id=? AND rule_id=? AND stage=? AND batch_id=?',
       [now, source.incidentId, source.ruleId, source.stage, source.batchId],
     )
+    await q.run('UPDATE incidents SET notified_at=? WHERE id=? AND notified_at IS NULL', [
+      now,
+      source.incidentId,
+    ])
     await wakeIssue(q, source.incidentId, now)
   }
+  return true
 }

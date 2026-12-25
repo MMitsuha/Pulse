@@ -65,11 +65,16 @@ function requestHeaders(url: URL, { headers, body }: RequestOptions) {
   return result
 }
 
-async function readResponse(response: IncomingMessage, limit: number): Promise<Response> {
+async function readResponse(
+  response: IncomingMessage,
+  limit: number,
+  phase?: RequestOptions['phase'],
+): Promise<Response> {
   const chunks: Buffer[] = []
   let length = 0
   for await (const chunk of response) {
     length += chunk.length
+    if (phase) phase.bytes = length
     if (length > limit) throw new NetworkError('Response too large')
     chunks.push(chunk)
   }
@@ -117,7 +122,19 @@ export function createNetwork(
           throw new NetworkError('Invalid request')
         const headers = requestHeaders(url, options)
         const name = hostname(url.hostname)
+        const { phase } = options
+        let tick = performance.now()
+        const lap = () => {
+          const now = performance.now(),
+            ms = now - tick
+          tick = now
+          return Math.round(ms * 100) / 100
+        }
         const pin = await resolve(name, signal)
+        if (phase) {
+          phase.dnsMs = lap()
+          phase.address = pin.address
+        }
         signal.throwIfAborted()
         // A fresh connection to the approved IP avoids a second lookup and pooled sockets.
         // HTTP routing, SNI and certificate verification still use the original authority.
@@ -165,8 +182,26 @@ export function createNetwork(
           }
           return await new Promise<Response>((accept, reject) => {
             const request = transport.request(settings, (response) => {
-              void readResponse(response, Math.min(maxBytes, maxBody)).then(accept, reject)
+              if (phase) {
+                phase.ttfbMs = lap()
+                phase.code = response.statusCode
+                phase.protocol = 'HTTP/' + response.httpVersion
+              }
+              void readResponse(response, Math.min(maxBytes, maxBody), phase).then((data) => {
+                if (phase) phase.downloadMs = lap()
+                accept(data)
+              }, reject)
             })
+            if (phase)
+              request.once('socket', (socket) => {
+                socket.once('connect', () => {
+                  phase.tcpMs = lap()
+                })
+                if (secure)
+                  socket.once('secureConnect', () => {
+                    phase.tlsMs = lap()
+                  })
+              })
             request.on('error', reject)
             request.once('upgrade', (_response, socket) => {
               socket.destroy()

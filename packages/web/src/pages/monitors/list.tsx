@@ -1,3 +1,5 @@
+import { ChangeButton } from './changes'
+import { Flapping } from './flapping'
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { Activity, Search, LayoutGrid, List, Folder, MonitorCheck } from 'lucide-react'
@@ -15,6 +17,7 @@ import { MonitorTemplates, useCopyMonitor } from './presets'
 
 function needsAttention(m: Monitor) {
   return (
+    m.flapping ||
     m.status === 'DOWN' ||
     m.status === 'DEGRADED' ||
     ((m.status === 'UP' || m.status === 'PENDING') && m.failures > 0)
@@ -62,6 +65,7 @@ function Tags({ monitor: m }: { monitor: Monitor }) {
   return (
     <div className="row mt-1 flex-wrap gap-1.5 text-xs text-muted-foreground">
       <span className="uppercase">{m.provider}</span>
+      <Flapping monitor={m} />
       {m.group && <span className="truncate">· {m.group}</span>}
       {m.tags.map((tag) => (
         <span key={tag} className="chip truncate">
@@ -89,7 +93,9 @@ export function Monitors() {
   const state = useLocation({
     select: (location) => {
       const status: unknown = location.search.status
-      return status === 'attention' ? status : (states.find((s) => s === status) ?? '')
+      return status === 'attention' || status === 'flapping'
+        ? status
+        : (states.find((s) => s === status) ?? '')
     },
   })
   const [search, setSearch] = useState(''),
@@ -101,6 +107,7 @@ export function Monitors() {
   const duplicate = useCopyMonitor()
   const [editing, setEditing] = useState<Monitor>()
   const [selected, setSelected] = useState<string[]>([])
+  const [across, setAcross] = useState(false)
   const [page, setPage] = useState(0)
   const [pageStatus, setPageStatus] = useState(state)
   const [grouped, setGrouped] = useState(false)
@@ -116,17 +123,25 @@ export function Monitors() {
   )
   const attention = matching.filter(needsAttention)
   const list =
-    state === 'attention' ? attention : state ? matching.filter((m) => m.status === state) : matching
+    state === 'flapping'
+      ? matching.filter((m) => m.flapping)
+      : state === 'attention'
+        ? attention
+        : state
+          ? matching.filter((m) => m.status === state)
+          : matching
   list.sort((a, b) =>
-    sort === 'status'
-      ? a.status.localeCompare(b.status)
-      : sort === 'latest'
-        ? b.createdAt - a.createdAt
-        : sort === 'uptime'
-          ? (a.uptime ?? 101) - (b.uptime ?? 101)
-          : sort === 'latency'
-            ? (b.latencyMs ?? -1) - (a.latencyMs ?? -1)
-            : a.name.localeCompare(b.name, lang),
+    sort === 'flaps'
+      ? (b.transitions ?? 0) - (a.transitions ?? 0)
+      : sort === 'status'
+        ? a.status.localeCompare(b.status)
+        : sort === 'latest'
+          ? b.createdAt - a.createdAt
+          : sort === 'uptime'
+            ? (a.uptime ?? 101) - (b.uptime ?? 101)
+            : sort === 'latency'
+              ? (b.latencyMs ?? -1) - (a.latencyMs ?? -1)
+              : a.name.localeCompare(b.name, lang),
   )
   const tags = [...new Set(data.flatMap((m) => m.tags))].sort()
   const groups = [...new Set(data.map((m) => m.group).filter(Boolean))].sort()
@@ -136,6 +151,7 @@ export function Monitors() {
   const current = Math.max(0, Math.min(pages - 1, page))
   const visible = list.slice(current * pageSize, (current + 1) * pageSize)
   const changePage = (next: number) => {
+    setAcross(false)
     setPage(next)
     setSelected([])
   }
@@ -155,7 +171,7 @@ export function Monitors() {
     setGroup('')
     setTag('')
   }
-  const selection = visible.filter((m) => selected.includes(m.id))
+  const selection = (across ? list : visible).filter((m) => selected.includes(m.id))
   const ids = selection.map((m) => m.id)
   // A live update can remove rows without a filter click. A returning row
   // must be selected explicitly again, including during a confirmation.
@@ -201,6 +217,7 @@ export function Monitors() {
       >
         {admin && (
           <>
+            <ChangeButton />
             <MonitorTemplates />
             <AddMonitor />
           </>
@@ -237,6 +254,7 @@ export function Monitors() {
                 <option value="attention">
                   {t('需关注', 'Needs attention')} ({attention.length})
                 </option>
+                <option value="flapping">{t('正在抖动', 'Flapping')}</option>
                 {states.map((x) => (
                   <option value={x} key={x}>
                     {statusInfo[x][lang]}
@@ -289,6 +307,7 @@ export function Monitors() {
               >
                 <option value="name">{t('名称 A–Z', 'Name A–Z')}</option>
                 <option value="latest">{t('最新创建', 'Newest first')}</option>
+                <option value="flaps">{t('抖动次数降序', 'Most transitions')}</option>
                 <option value="status">{t('按状态', 'By status')}</option>
                 <option value="uptime">{t('可用率升序', 'Lowest uptime')}</option>
                 <option value="latency">{t('响应最慢', 'Slowest first')}</option>
@@ -336,7 +355,7 @@ export function Monitors() {
                   size="sm"
                   variant="outline"
                   disabled={current === 0}
-                  onClick={() => changePage(current - 1)}
+                  onClick={() => (across ? setPage(current - 1) : changePage(current - 1))}
                 >
                   {t('上一页', 'Previous')}
                 </Button>
@@ -347,7 +366,7 @@ export function Monitors() {
                   size="sm"
                   variant="outline"
                   disabled={current >= pages - 1}
-                  onClick={() => changePage(current + 1)}
+                  onClick={() => (across ? setPage(current + 1) : changePage(current + 1))}
                 >
                   {t('下一页', 'Next')}
                 </Button>
@@ -356,15 +375,30 @@ export function Monitors() {
           )}
           {!!list.length && (
             <div className="spread">
-              <div className="row gap-4">
+              <div className="row flex-wrap gap-4">
                 {admin && (
                   <CheckBox
-                    checked={ids.length === visible.length}
-                    onChange={(v) => setSelected(v ? visible.map((m) => m.id) : [])}
+                    checked={visible.every((m) => selected.includes(m.id))}
+                    onChange={(v) => {
+                      setAcross(false)
+                      setSelected(v ? visible.map((m) => m.id) : [])
+                    }}
                   >
                     {pages > 1 ? t('选择本页', 'Select page') : t('全选', 'Select all')} (
                     {visible.length})
                   </CheckBox>
+                )}
+                {admin && pages > 1 && list.length <= 300 && (
+                  <button
+                    type="button"
+                    className="link text-xs"
+                    onClick={() => {
+                      setAcross(true)
+                      setSelected(list.map((m) => m.id))
+                    }}
+                  >
+                    {t('跨页选择全部匹配项', 'Select all matches')} ({list.length})
+                  </button>
                 )}
                 {!!groups.length && (
                   <CheckBox checked={grouped} onChange={setGrouped}>
@@ -377,7 +411,10 @@ export function Monitors() {
                   key={[...ids].sort().join(',')}
                   ids={ids}
                   monitors={selection}
-                  clear={() => setSelected([])}
+                  clear={() => {
+                    setSelected([])
+                    setAcross(false)
+                  }}
                 />
               )}
             </div>

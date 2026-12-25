@@ -107,6 +107,7 @@ function IncidentDetail({ id, onClose }: { id: string; onClose: () => void }) {
     recovered: t('服务恢复', 'Recovered'),
     resolved: t('手动解决', 'Resolved manually'),
     changed: t('状态变化', 'Status changed'),
+    muted: t('Telegram 静默', 'Muted via Telegram'),
     suspended: t('暂停告警', 'Alert suspended'),
   }
   return (
@@ -126,9 +127,30 @@ function IncidentDetail({ id, onClose }: { id: string; onClose: () => void }) {
           <div className="rounded-lg border bg-muted p-4">
             <p className="font-medium">{messages(i.message, lang)}</p>
             <p className="subtle mt-1">
-              {time(i.startedAt)} · {duration((i.endedAt ?? Date.now()) - i.startedAt)}
+              {time(i.startedAt)} ·{' '}
+              {duration(Math.max(0, (i.endedAt ?? Date.now()) - (i.firstFailureAt ?? i.startedAt)))}
             </p>
           </div>
+          <dl className="grid grid-cols-2 gap-2 text-xs">
+            {(
+              [
+                [t('首次异常', 'First failure'), i.firstFailureAt],
+                [t('检测到故障', 'Detected'), i.startedAt],
+                [t('首次通知送达', 'First notified'), i.notifiedAt],
+                [t('确认时间', 'Acknowledged'), i.acknowledgedAt],
+                [t('恢复时间', 'Recovered'), i.recoveredAt],
+                [t('关闭时间', 'Closed'), i.endedAt],
+              ] as const
+            ).map(([label, v]) => (
+              <div key={label}>
+                <dt className="subtle">{label}</dt>
+                <dd>{time(v)}</dd>
+              </div>
+            ))}
+          </dl>
+          {i.mutedUntil && i.mutedUntil > Date.now() && i.status === 'open' && (
+            <p className="subtle">{t('静默至 ', 'Muted until ') + time(i.mutedUntil)}</p>
+          )}
           <IncidentReportDownload id={i.id} />
           {i.status !== 'resolved' && user.role !== 'viewer' && (
             <div className="row flex-wrap">
@@ -274,7 +296,9 @@ export function IncidentList({ monitorId, recent = false }: { monitorId?: string
                 <div className="text-right text-xs text-muted-foreground">
                   <div className="row gap-1">
                     <Clock3 size={13} />
-                    {duration((i.endedAt ?? Date.now()) - i.startedAt)}
+                    {duration(
+                      Math.max(0, (i.endedAt ?? Date.now()) - (i.firstFailureAt ?? i.startedAt)),
+                    )}
                   </div>
                   <div className="mt-1">{time(i.startedAt)}</div>
                 </div>
@@ -289,11 +313,42 @@ export function IncidentList({ monitorId, recent = false }: { monitorId?: string
     </div>
   )
 }
+function ResponseMetrics() {
+  const { t, duration } = useI18n()
+  const { data, error } = useData<Record<string, number | null>>('/incidents/metrics', true, 60000)
+  if (!data?.total) return <Failure error={error} />
+  const items = [
+    ['mttdMs', t('平均发现时间', 'MTTD')],
+    ['mttaMs', t('平均确认时间', 'MTTA')],
+    ['mttrMs', t('平均恢复时间', 'MTTR')],
+    ['notificationDelayMs', t('通知延迟', 'Delivery delay')],
+    ['ackRate', t('确认率', 'Acknowledged')],
+    ['autoRecoveryRate', t('自动恢复率', 'Auto-recovered')],
+  ]
+  return (
+    <section className="panel p-4">
+      <h2 className="eyebrow mb-3">
+        {t('近 30 天', 'Last 30 days')} · {data.total} {t('起故障', 'incidents')}
+      </h2>
+      <dl className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+        {items.map(([k, label]) => (
+          <div key={k}>
+            <dt className="subtle">{label}</dt>
+            <dd className="font-semibold">
+              {data[k] == null ? '—' : k.endsWith('Ms') ? duration(data[k]!) : data[k] + '%'}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
 export function Incidents() {
   const { t } = useI18n()
   return (
     <>
       <Heading title={t('故障事件', 'Incidents')} />
+      <ResponseMetrics />
       <IncidentList />
     </>
   )

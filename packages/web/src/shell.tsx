@@ -18,6 +18,8 @@ import {
   ArrowLeft,
   ShieldCheck,
   ChartColumn,
+  Network,
+  Server,
 } from 'lucide-react'
 import { Brand, Preferences } from './components/brand'
 import { Failure, IconButton, Loading } from './components/common'
@@ -47,6 +49,8 @@ function Workspace({ sessionError, retry }: { sessionError: unknown; retry: () =
     { to: '/monitors', text: t('监控', 'Monitors'), icon: Activity },
     { to: '/incidents', text: t('故障事件', 'Incidents'), icon: TriangleAlert },
     { to: '/certificates', text: t('证书到期', 'Certificates'), icon: ShieldCheck },
+    ...(user.role !== 'viewer' ? [{ to: '/agents', text: t('服务器', 'Servers'), icon: Server }] : []),
+    { to: '/topology', text: t('服务拓扑', 'Topology'), icon: Network },
     { to: '/reports', text: t('SLA 月报', 'SLA reports'), icon: ChartColumn },
     { to: '/alerts', text: t('告警', 'Alerts'), icon: Bell },
     { to: '/notifications', text: t('通知', 'Notifications'), icon: Send },

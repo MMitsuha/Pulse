@@ -1,3 +1,5 @@
+import { openChannel } from '@pulse/server'
+import type { Vault } from '@pulse/sdk'
 import { randomUUID } from 'node:crypto'
 import { telegramBody } from '../notifier-telegram/message'
 import type { Delivery, DeliveryKind, DeliveryStatus } from '@pulse/types'
@@ -118,11 +120,22 @@ export async function addSource(q: Query, id: string, source: MessageSource) {
     ],
   )
 }
-export function createOutbox(db: Database): Outbox {
+export function createOutbox(db: Database, vault: Vault): Outbox {
   return {
     async enqueue(q, job) {
       const part: Part = { source: job.source, message: job.message, kind: job.kind }
       if (job.group && job.source) {
+        // Stateful Telegram messages belong to one incident. Keep their
+        // grouping delay but don't merge independent edit targets.
+        const tg = await q.one<{ config: string }>(
+          "SELECT config FROM notification_channels WHERE id=? AND provider='telegram'",
+          [job.channelId],
+        )
+        if (tg) {
+          const { config } = openChannel(vault, job.channelId, tg.config)
+          if (config.bindings || config.consoleUrl || (config.mode && config.mode !== 'new'))
+            return insert(q, job, [part])
+        }
         // A deferral moves due_at, but must not extend the original grouping window.
         // Several batches may be created on the same tick. Prefer the smaller
         // one on a tie so a full batch doesn't force every later event to send alone.

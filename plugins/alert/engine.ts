@@ -9,6 +9,7 @@ import type {
   DeliveryKind,
 } from '@pulse/types'
 import { candidates } from './catalog'
+import { holdUntil } from './hold'
 import { dependencyDeadline } from './dependencies'
 import { notificationDetails } from './notification'
 import { groupLabel, placesGroup } from '../templates/group'
@@ -24,7 +25,10 @@ interface Marker {
   batch_id: string | null
 }
 function variables({ incident: i, current }: Issue, now: number, kind: DeliveryKind): TemplateVars {
-  const elapsed = Math.max(0, Math.floor(((i.endedAt ?? now) - i.startedAt) / 1000))
+  const elapsed = Math.max(
+    0,
+    Math.floor(((i.endedAt ?? now) - (i.firstFailureAt ?? i.startedAt)) / 1000),
+  )
   const duration =
     (elapsed >= 3600 ? Math.floor(elapsed / 3600) + 'h ' : '') +
     (Math.floor(elapsed / 60) % 60) +
@@ -35,6 +39,8 @@ function variables({ incident: i, current }: Issue, now: number, kind: DeliveryK
     'monitor.name': i.monitorName,
     'incident.id': i.id,
     'incident.duration': duration,
+    'incident.firstFailureAt': new Date(i.firstFailureAt ?? i.startedAt).toISOString(),
+    'incident.detectedAt': new Date(i.startedAt).toISOString(),
     'incident.startedAt': new Date(i.startedAt).toISOString(),
     kind,
     severity: i.severity,
@@ -92,6 +98,24 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: 
     // Never infer delivery from a lease. A late acknowledgment will wake this incident.
     if (recipients.some((r) => r.status === 'sending')) return now + 1000
     if (!recipients.length) return Infinity
+    if (i.resolution === 'recovered') {
+      if (
+        await q.one(
+          'SELECT id FROM incidents WHERE monitor_id=? AND started_at>=? AND id<>? AND notified_at IS NOT NULL LIMIT 1',
+          [i.monitorId, i.startedAt, i.id],
+        )
+      )
+        return Infinity
+      if (issue.monitor.flap?.suppress && issue.flappingSince != null) return now + 5000
+      if (
+        issue.current !== 'UP' ||
+        (await q.one(
+          'SELECT id FROM incidents WHERE monitor_id=? AND started_at>=? AND id<>? AND ended_at IS NULL LIMIT 1',
+          [i.monitorId, i.startedAt, i.id],
+        ))
+      )
+        return Infinity
+    }
     recoveryChannels = recipients.map((r) => r.channel_id)
   }
   if (
@@ -250,7 +274,12 @@ export function createEvaluator(ctx: Context) {
             else if (issue.current === 'PAUSED' || issue.current === 'MAINTENANCE') next = now + 60000
             else {
               const blockedUntil =
-                issue.incident.endedAt === null ? await dependencyDeadline(q, issue.monitor, now) : 0
+                issue.incident.endedAt === null
+                  ? Math.max(
+                      await dependencyDeadline(q, issue.monitor, now),
+                      await holdUntil(q, issue, now),
+                    )
+                  : 0
               for (const rule of candidates(issue, catalog.rules)) {
                 const policy = catalog.policies.get(rule.policyId)
                 if (policy)
