@@ -1,0 +1,109 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "web"'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_TAG'
+    - if: '$CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS && $CI_PIPELINE_SOURCE == "push"'
+      when: never
+    - if: '$CI_COMMIT_BRANCH'
+
+default:
+  tags: [docker, amd64]
+
+stages: [verify, build, release]
+
+verify:
+  stage: verify
+  image: node:24.23.0-bookworm-slim
+  timeout: 20m
+  interruptible: true
+  services:
+    - name: postgres:17-alpine
+      alias: postgres
+  variables:
+    CI: 'true'
+    COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
+    COREPACK_HOME: '$CI_PROJECT_DIR/.cache/corepack'
+    FF_NETWORK_PER_BUILD: 'true'
+    POSTGRES_PASSWORD: ephemeral_ci_fixture
+    POSTGRES_DB: pulse_test
+    PULSE_TEST_POSTGRES: postgresql://postgres:ephemeral_ci_fixture@postgres:5432/pulse_test
+  cache:
+    key:
+      files: [pnpm-lock.yaml]
+      prefix: node-24.23-amd64
+    paths:
+      - .pnpm-store/
+      - .cache/corepack/
+    policy: pull-push
+  script:
+    - corepack pnpm install --frozen-lockfile --store-dir .pnpm-store
+    - corepack pnpm lint
+    - |
+      node -e '
+        const net = require("node:net");
+        const deadline = Date.now() + 30000;
+        (function check() {
+          const s = net.connect(5432, "postgres");
+          s.once("connect", () => { s.destroy(); process.exit(0); });
+          s.once("error", () => {
+            s.destroy();
+            if (Date.now() >= deadline) { console.error("Postgres not ready"); process.exit(1); }
+            setTimeout(check, 500);
+          });
+        })();
+      '
+    - corepack pnpm verify
+    - node deploy/kubernetes/render-workload.mjs --check
+
+build:
+  stage: build
+  image: docker:27
+  timeout: 30m
+  interruptible: true
+  needs:
+    - job: verify
+      artifacts: false
+  script:
+    - |
+      set -eu
+      image="$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+      docker build --platform linux/amd64 --provenance=false \
+        --build-arg "CACHE_SCOPE=$CI_PROJECT_ID-protected-$CI_COMMIT_REF_PROTECTED" \
+        --label "org.opencontainers.image.revision=$CI_COMMIT_SHA" \
+        --label "org.opencontainers.image.source=$CI_PROJECT_URL" \
+        -t "$image" .
+      if [ "$CI_COMMIT_REF_PROTECTED" = "true" ] && { [ "${CI_COMMIT_BRANCH:-}" = "$CI_DEFAULT_BRANCH" ] || [ -n "${CI_COMMIT_TAG:-}" ]; }; then
+        export DOCKER_CONFIG="$(mktemp -d)"
+        trap 'docker logout "$CI_REGISTRY" >/dev/null 2>&1 || true; rm -rf "$DOCKER_CONFIG"' EXIT
+        printf '%s' "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+        docker push "$image"
+        if [ -n "${CI_COMMIT_TAG:-}" ]; then
+          alias_tag="$CI_COMMIT_TAG"
+        else
+          alias_tag="latest"
+        fi
+        if printf '%s' "$alias_tag" | grep -Eq '^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'; then
+          docker tag "$image" "$CI_REGISTRY_IMAGE:$alias_tag"
+          docker push "$CI_REGISTRY_IMAGE:$alias_tag"
+        fi
+      fi
+
+release:
+  stage: release
+  needs:
+    - job: build
+      artifacts: false
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $HOLD_DEPLOY == "true"'
+      when: manual
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+  # Hold the lock through rollout and live verification.
+  resource_group: production
+  environment:
+    name: production
+    url: https://$PULSE_LAN_HOST
+  trigger:
+    include:
+      - local: deploy/kubernetes/production.yml
+    strategy: mirror

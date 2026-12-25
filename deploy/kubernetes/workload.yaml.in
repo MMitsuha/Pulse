@@ -5,6 +5,7 @@ metadata:
   name: pulse
 spec:
   replicas: 1
+  revisionHistoryLimit: 3
   strategy:
     type: Recreate
   selector:
@@ -14,9 +15,11 @@ spec:
     metadata:
       labels:
         app.kubernetes.io/name: pulse
+${PULSE_POD_ANNOTATIONS_BLOCK}
     spec:
       nodeSelector:
         kubernetes.io/hostname: "${PULSE_NODE}"
+${PULSE_IMAGE_PULL_SECRETS_BLOCK}
       automountServiceAccountToken: false
       enableServiceLinks: false
       # This single-stack cluster needs the node's IPv6 stack for dual-stack probes.
@@ -34,7 +37,7 @@ spec:
       containers:
         - name: pulse
           image: "${PULSE_IMAGE}"
-          imagePullPolicy: Never
+          imagePullPolicy: "${PULSE_IMAGE_PULL_POLICY}"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -48,7 +51,7 @@ spec:
             - name: PORT
               value: "${PULSE_HOST_PORT}"
             - name: PULSE_ORIGIN
-              value: "https://${PULSE_PUBLIC_HOST},https://${PULSE_LAN_HOST}"
+              value: "${PULSE_ORIGIN}"
             - name: PULSE_SETUP_CODE
               valueFrom:
                 secretKeyRef:

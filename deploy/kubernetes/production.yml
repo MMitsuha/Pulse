@@ -1,0 +1,76 @@
+workflow:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "parent_pipeline" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+
+default:
+  tags: [docker, amd64]
+
+stages: [validate, deploy, verify]
+
+validate:
+  stage: validate
+  image: node:24.23.0-bookworm-slim
+  environment:
+    name: production
+    action: prepare
+  script:
+    - |
+      set -eu
+      export PULSE_IMAGE="$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+      export PULSE_REVISION="$CI_COMMIT_SHA"
+      export PULSE_IMAGE_PULL_POLICY="${PULSE_IMAGE_PULL_POLICY:-IfNotPresent}"
+      node deploy/kubernetes/render-workload.mjs \
+        --output rendered-workload.yaml \
+        --target-output verify-target.json
+  artifacts:
+    paths: [rendered-workload.yaml, verify-target.json]
+    access: none
+    expire_in: 1 day
+
+deploy:
+  stage: deploy
+  image:
+    name: alpine/kubectl:1.36.3@sha256:dae261106d5555008acede256b7102c8a6decde7209198434f5999f051460f57
+    entrypoint: ['']
+  environment:
+    name: production
+    action: prepare
+  needs:
+    - job: validate
+      artifacts: true
+  script:
+    - |
+      set +x
+      set -eu -o pipefail
+      umask 077
+      export KUBECONFIG="${KUBE_CONFIG:?Missing production KUBE_CONFIG file variable}"
+      test -s "$KUBECONFIG"
+      expected_image="$CI_REGISTRY_IMAGE:$CI_COMMIT_SHA"
+      kubectl apply --server-side --field-manager=gitlab-ci --force-conflicts -f rendered-workload.yaml
+      kubectl -n pulse rollout status deployment/pulse --timeout=5m
+      live_image="$(kubectl -n pulse get deployment pulse -o jsonpath='{.spec.template.spec.containers[0].image}')"
+      if [ "$live_image" != "$expected_image" ]; then
+        echo "Unexpected live deployment image: $live_image (expected $expected_image)" >&2
+        exit 1
+      fi
+      ready="$(kubectl -n pulse get deployment pulse -o jsonpath='{.status.readyReplicas}')"
+      if [ "${ready:-0}" -lt 1 ]; then
+        echo "Expected at least 1 ready replica, got ${ready:-0}" >&2
+        exit 1
+      fi
+
+verify:
+  stage: verify
+  image: node:24.23.0-bookworm-slim
+  needs:
+    - job: validate
+      artifacts: true
+    - job: deploy
+      artifacts: false
+  script:
+    - |
+      set -eu
+      if [ -n "${HOMELAB_CA:-}" ] && [ -s "$HOMELAB_CA" ]; then
+        export NODE_EXTRA_CA_CERTS="$HOMELAB_CA"
+      fi
+      node deploy/kubernetes/verify.mjs verify-target.json

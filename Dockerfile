@@ -13,12 +13,14 @@ COPY extensions/ extensions/
 RUN corepack pnpm --version
 
 FROM deps AS build
-RUN --mount=type=cache,id=pulse-pnpm,target=/pnpm/store corepack pnpm install --store-dir=/pnpm/store --frozen-lockfile
+ARG CACHE_SCOPE=local
+RUN --mount=type=cache,id=pulse-pnpm-${CACHE_SCOPE},target=/pnpm/store corepack pnpm install --store-dir=/pnpm/store --frozen-lockfile
 COPY . .
 RUN corepack pnpm build
 
 FROM deps AS production-deps
-RUN --mount=type=cache,id=pulse-pnpm,target=/pnpm/store corepack pnpm --filter pulse install --store-dir=/pnpm/store --prod --frozen-lockfile
+ARG CACHE_SCOPE=local
+RUN --mount=type=cache,id=pulse-pnpm-${CACHE_SCOPE},target=/pnpm/store corepack pnpm --filter pulse install --store-dir=/pnpm/store --prod --frozen-lockfile
 
 FROM node:24.23.0-bookworm-slim AS runtime
 WORKDIR /opt/pulse
