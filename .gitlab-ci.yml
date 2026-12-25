@@ -23,7 +23,6 @@ verify:
   variables:
     CI: 'true'
     COREPACK_ENABLE_DOWNLOAD_PROMPT: '0'
-    COREPACK_HOME: '$CI_PROJECT_DIR/.cache/corepack'
     FF_NETWORK_PER_BUILD: 'true'
     POSTGRES_PASSWORD: ephemeral_ci_fixture
     POSTGRES_DB: pulse_test
@@ -34,7 +33,6 @@ verify:
       prefix: node-24.23-amd64
     paths:
       - .pnpm-store/
-      - .cache/corepack/
     policy: pull-push
   script:
     - corepack pnpm install --frozen-lockfile --store-dir .pnpm-store
