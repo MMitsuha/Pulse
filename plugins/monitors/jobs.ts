@@ -1,10 +1,10 @@
-import { observe } from './flapping'
+import { observe, recheckFlappingAlerts } from './flapping'
 import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
-import type { MonitorService, ScheduledMonitor } from '@pulse/sdk'
+import type { MonitorService, Query, ScheduledMonitor } from '@pulse/sdk'
 import type { Status } from '@pulse/types'
-import { getWindows, settings, unlock, type MonitorRow } from './records'
-import { nextDue, nextState } from './state'
+import { getMonitorWindows, settings, unlock, type MonitorRow } from './records'
+import { checkBudgetMs, nextDue, nextState } from './state'
 import { pending, syncMaintenance } from './maintenance'
 
 export function createMonitorService(ctx: Context): MonitorService {
@@ -13,6 +13,12 @@ export function createMonitorService(ctx: Context): MonitorService {
     bus.emit('changed', 'monitors', id)
     bus.emit('results')
   }
+  const leasedRow = (q: Query, job: ScheduledMonitor) =>
+    q.one<MonitorRow>(
+      'SELECT * FROM monitors WHERE id=? AND lease_id=? AND revision=? AND paused=0' +
+        (db.dialect === 'postgres' ? ' FOR UPDATE' : ''),
+      [job.id, job.leaseId, job.revision],
+    )
   return {
     async claim(limit, now) {
       if (limit <= 0) return []
@@ -26,7 +32,7 @@ export function createMonitorService(ctx: Context): MonitorService {
         const claimed: ScheduledMonitor[] = []
         for (const row of rows) {
           const def = settings(row)
-          const windows = (await getWindows(q, row.id)).get(row.id) ?? []
+          const windows = await getMonitorWindows(q, row.id)
           if (await syncMaintenance(q, journal, row, windows, now)) changed.add(row.id)
           if (row.status === 'MAINTENANCE') continue
           const config = unlock(row, vault)
@@ -38,7 +44,7 @@ export function createMonitorService(ctx: Context): MonitorService {
             continue
           }
           const leaseId = randomUUID()
-          const expires = now + 15000 + (def.retries + 1) * (def.timeoutMs + 2500)
+          const expires = now + 15000 + checkBudgetMs(def)
           const ok = await q.run(
             `UPDATE monitors SET lease_id=?,lease_until=? WHERE id=? AND revision=? AND paused=0
       AND (lease_until IS NULL OR lease_until<=?)`,
@@ -68,14 +74,10 @@ export function createMonitorService(ctx: Context): MonitorService {
       const latency = Math.max(0, Math.round(result.latencyMs ?? 0))
       let flapChanged = false
       const committed = await db.tx(async (q) => {
-        const row = await q.one<MonitorRow>(
-          'SELECT * FROM monitors WHERE id=? AND lease_id=? AND revision=? AND paused=0' +
-            (db.dialect === 'postgres' ? ' FOR UPDATE' : ''),
-          [job.id, job.leaseId, job.revision],
-        )
+        const row = await leasedRow(q, job)
         if (!row) return false
         // A window beyond this lease can be added without cancelling the check.
-        const windows = (await getWindows(q, row.id)).get(row.id) ?? []
+        const windows = await getMonitorWindows(q, row.id)
         if (await syncMaintenance(q, journal, row, windows, at)) return true
         const message = result.message.slice(0, 512)
         if (row.heartbeat_hash && row.heartbeat_at === null && result.ok) {
@@ -147,10 +149,7 @@ export function createMonitorService(ctx: Context): MonitorService {
           await ctx.references.recheckWindows(q, [row.id], at)
         if (row.flapping_since !== observed.since) {
           flapChanged = true
-          await q.run(
-            'UPDATE alert_work SET due_at=? WHERE incident_id IN (SELECT id FROM incidents WHERE monitor_id=?) AND due_at>?',
-            [at, row.id, at],
-          )
+          await recheckFlappingAlerts(q, row.id, at)
         }
         if (status !== row.status || !result.ok || status === 'DEGRADED' || row.failures > 0) {
           await journal.append(q, {
@@ -175,13 +174,9 @@ export function createMonitorService(ctx: Context): MonitorService {
     async release(job, due) {
       const now = Date.now()
       const changed = await db.tx(async (q) => {
-        const row = await q.one<MonitorRow>(
-          'SELECT * FROM monitors WHERE id=? AND lease_id=? AND revision=? AND paused=0' +
-            (db.dialect === 'postgres' ? ' FOR UPDATE' : ''),
-          [job.id, job.leaseId, job.revision],
-        )
+        const row = await leasedRow(q, job)
         if (!row) return false
-        const windows = (await getWindows(q, row.id)).get(row.id) ?? []
+        const windows = await getMonitorWindows(q, row.id)
         if (await syncMaintenance(q, journal, row, windows, now)) return true
         await q.run(
           'UPDATE monitors SET lease_id=NULL,lease_until=NULL,due_at=? WHERE id=? AND lease_id=? AND revision=?',

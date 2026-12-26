@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from 'cordis'
 import { telegramTarget } from '../notifier-telegram/actions'
 import { openChannel } from '@pulse/server'
-import { definePlugin, DeliveryError, worker } from '@pulse/sdk'
+import { definePlugin, DeliveryError, worker, type SendInput } from '@pulse/sdk'
 import { readyParts, confirm } from './sources'
 import { insert, summarize, type DeliveryRow, type Part } from './store'
 
@@ -42,8 +42,9 @@ export function createDispatcher(ctx: Context, concurrency: number) {
     })
   }
   async function send({ row, parts, lease }: Claimed, now: number) {
-    let sent: { messageIds: number[]; target: string } | undefined
-    const removed: number[] = []
+    const sent = new Set<number>()
+    const removed = new Set<number>()
+    let target: string | undefined
     const source = parts.length === 1 && row.kind !== 'manual' ? parts[0].source : undefined
     let reloading: AbortSignal | undefined
     try {
@@ -61,38 +62,36 @@ export function createDispatcher(ctx: Context, concurrency: number) {
       const signal = AbortSignal.any([lifecycle, AbortSignal.timeout(20000)])
       signal.throwIfAborted()
       const network = notifierNetwork(provider, config, policy)
-      const target = channel.provider === 'telegram' && source ? telegramTarget(config) : undefined
-      const previous =
-        target && source
-          ? await db.all<{ message_id: number }>(
-              'SELECT message_id FROM telegram_messages WHERE channel_id=? AND incident_id=? AND rule_id=? AND target=? ORDER BY updated_at DESC',
-              [row.channel_id, source.incidentId, source.ruleId, target],
-            )
-          : []
+      let telegram: SendInput['telegram']
+      if (channel.provider === 'telegram' && source) {
+        target = telegramTarget(config)
+        const previous = await db.all<{ message_id: number }>(
+          'SELECT message_id FROM telegram_messages WHERE channel_id=? AND incident_id=? AND rule_id=? AND target=? ORDER BY updated_at DESC',
+          [row.channel_id, source.incidentId, source.ruleId, target],
+        )
+        const messageIds = previous.map((r) => r.message_id)
+        telegram = {
+          incidentId: source.incidentId,
+          monitorId: source.monitorId,
+          language: source.language,
+          closed: source.stage === 'recovery',
+          recovered: parts[0].kind === 'recovery',
+          messageId: messageIds[0],
+          messageIds,
+          record(id) {
+            sent.add(id)
+          },
+          remove(id) {
+            removed.add(id)
+          },
+        }
+      }
       await provider.send({
         config,
         network,
         signal,
         message: { ...content, idempotencyKey: row.id },
-        telegram:
-          target && source
-            ? {
-                incidentId: source.incidentId,
-                monitorId: source.monitorId,
-                language: source.language,
-                closed: source.stage === 'recovery',
-                recovered: parts[0].kind === 'recovery',
-                messageId: previous[0]?.message_id,
-                messageIds: previous.map((r) => r.message_id),
-                record: (messageId) => {
-                  sent ??= { messageIds: [], target }
-                  if (!sent.messageIds.includes(messageId)) sent.messageIds.push(messageId)
-                },
-                remove: (messageId) => {
-                  if (!removed.includes(messageId)) removed.push(messageId)
-                },
-              }
-            : undefined,
+        telegram,
       })
     } catch (error) {
       const reason = error instanceof DeliveryError ? error.message.slice(0, 300) : 'Delivery failed'
@@ -131,28 +130,19 @@ export function createDispatcher(ctx: Context, concurrency: number) {
     await db.tx(async (q) => {
       const at = Math.max(Date.now(), now)
       if (!(await confirm(q, row.id, lease, parts, at))) return
-      if (source && removed.length)
-        for (const messageId of removed)
-          await q.run(
-            'DELETE FROM telegram_messages WHERE channel_id=? AND incident_id=? AND rule_id=? AND message_id=?',
-            [row.channel_id, source.incidentId, source.ruleId, messageId],
-          )
-      if (source && sent)
-        for (const messageId of sent.messageIds)
-          await q.run(
-            `INSERT INTO telegram_messages(channel_id,incident_id,rule_id,target,message_id,updated_at)
+      if (!source || !target) return
+      for (const messageId of removed)
+        await q.run(
+          'DELETE FROM telegram_messages WHERE channel_id=? AND incident_id=? AND rule_id=? AND message_id=?',
+          [row.channel_id, source.incidentId, source.ruleId, messageId],
+        )
+      for (const messageId of sent)
+        await q.run(
+          `INSERT INTO telegram_messages(channel_id,incident_id,rule_id,target,message_id,updated_at)
         SELECT ?,id,?,?,?,? FROM incidents WHERE id=? AND EXISTS(SELECT 1 FROM notification_channels WHERE id=?)
         ON CONFLICT(channel_id,incident_id,rule_id,message_id) DO UPDATE SET target=excluded.target,updated_at=excluded.updated_at WHERE telegram_messages.updated_at<=excluded.updated_at`,
-            [
-              row.channel_id,
-              source.ruleId,
-              sent.target,
-              messageId,
-              at,
-              source.incidentId,
-              row.channel_id,
-            ],
-          )
+          [row.channel_id, source.ruleId, target, messageId, at, source.incidentId, row.channel_id],
+        )
     })
   }
   async function dispatch(now = Date.now()) {

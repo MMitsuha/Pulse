@@ -4,6 +4,7 @@ import { registryPlugin } from '@pulse/core'
 import { createNetwork } from '@pulse/server'
 import { monitorPlugins } from '../../../plugins/monitor-providers'
 import type { Config } from '@pulse/types'
+import { agentTokenPattern, isServerOrigin } from './client'
 
 const delay = z.number().int().min(1).max(86400000)
 const grant = z.union([
@@ -25,14 +26,7 @@ interface ProbeOptions {
 
 export async function createRegionalProbe(options: ProbeOptions) {
   const server = new URL(options.server)
-  if (
-    (server.protocol !== 'https:' &&
-      !(server.protocol === 'http:' && ['127.0.0.1', '[::1]'].includes(server.hostname))) ||
-    server.username ||
-    server.password ||
-    server.href !== server.origin + '/' ||
-    !/^[-\w]{43}$/.test(options.token)
-  )
+  if (!isServerOrigin(server) || !agentTokenPattern.test(options.token))
     throw new Error('invalid_agent_settings')
   const control = createNetwork([server.hostname])
   const network = createNetwork(options.allowedHosts)

@@ -43,4 +43,14 @@ test('the dependency editor excludes self and cycles and saves or clears upstrea
   await save.click()
   await expect(dialog).toHaveCount(0)
   expect(await read()).toMatchObject({ dependsOn: [] })
+
+  // Bulk edits must rule out cycles for every selected monitor.
+  await page.goto(pulse.base + '/monitors')
+  for (const name of ['Gateway', 'API'])
+    await page.getByRole('checkbox', { name: '选择 ' + name, exact: true }).check()
+  await page.getByRole('button', { name: '批量编辑' }).click()
+  await dialog.getByRole('checkbox', { name: /替换上游依赖/ }).check()
+  await expect(select.getByRole('option', { name: /API|Gateway/ })).toHaveCount(0)
+  await expect(select.getByRole('option', { name: /Checkout/ })).toBeDisabled()
+  await expect(select.getByRole('option', { name: 'Database' })).toBeEnabled()
 })

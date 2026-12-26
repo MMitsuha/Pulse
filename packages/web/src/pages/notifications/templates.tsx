@@ -25,6 +25,11 @@ import { Input } from '../../components/ui/input'
 
 type Preview = Pick<Template, 'title' | 'body'>
 
+const formats: Record<Template['format'], [string, string]> = {
+  text: ['纯文本', 'Plain text'],
+  markdown: ['Markdown', 'Markdown'],
+}
+
 function ScenarioOptions() {
   const { t } = useI18n()
   const labels = {
@@ -42,9 +47,10 @@ function ScenarioOptions() {
   ))
 }
 
-function MessagePreview({ title, body }: Preview) {
+function MessagePreview({ title, body, lang }: Preview & { lang?: string }) {
   return (
     <section
+      lang={lang}
       aria-live="polite"
       className="min-w-0 rounded-md border bg-muted p-4 text-[13px] leading-6 break-words"
     >
@@ -79,15 +85,25 @@ function BuiltInPreview({ close }: { close: () => void }) {
         </Field>
         <Field label={t('通知语言', 'Notification language')}>
           <select className="control" value={language} onChange={(e) => setLanguage(e.target.value)}>
-            <option value="en">English</option>
-            <option value="zh">中文</option>
+            <option value="en" lang="en">
+              English
+            </option>
+            <option value="zh" lang="zh">
+              中文
+            </option>
           </select>
         </Field>
       </div>
       <CheckBox checked={telegram} onChange={setTelegram}>
         {t('预览 Telegram 格式', 'Preview Telegram format')}
       </CheckBox>
-      {error ? <Failure error={error} /> : data ? <MessagePreview {...data} /> : <Loading />}
+      {error ? (
+        <Failure error={error} />
+      ) : data ? (
+        <MessagePreview {...data} lang={language} />
+      ) : (
+        <Loading />
+      )}
       <p className="subtle">
         {t(
           '预览使用示例数据，不会发送消息。实际通知语言可在通知策略中设置。',
@@ -101,7 +117,7 @@ function BuiltInPreview({ close }: { close: () => void }) {
 function TemplateEditor({ item, close }: { item?: Template; close: () => void }) {
   const { t, lang } = useI18n()
   const [telegram, setTelegram] = useState(false)
-  const { data: monitors } = useData<Monitor[]>('/monitors')
+  const { data: monitors, error: monitorError } = useData<Monitor[]>('/monitors')
   const [monitor, setMonitor] = useState('')
   const [name, setName] = useState(item?.name ?? '')
   const [title, setTitle] = useState(item?.title ?? '[{{severity}}] {{monitor.name}} · {{status}}')
@@ -109,6 +125,9 @@ function TemplateEditor({ item, close }: { item?: Template; close: () => void })
   const [format, setFormat] = useState(item?.format ?? 'text')
   const text = useRef<HTMLTextAreaElement>(null)
   const template = { name, title, body, format }
+  const scenario = notificationScenarios.find((key) => key === monitor)
+  const selected = monitor && !scenario ? monitors?.find((m) => m.id === monitor) : undefined
+  const missing = !!monitor && !scenario && !selected
   const save = useMutation({
     mutationFn: () =>
       request(item ? '/templates/' + item.id : '/templates', item ? 'PUT' : 'POST', template),
@@ -119,32 +138,38 @@ function TemplateEditor({ item, close }: { item?: Template; close: () => void })
   })
   const preview = useMutation({
     mutationFn: () => {
-      const m = monitors?.find((m) => m.id === monitor)
-      const variables = m
+      const variables = selected
         ? {
-            'monitor.name': m.name,
-            'monitor.group': m.group,
-            status: m.status,
-            failures: String(m.failures),
-            severity: m.severity,
-            message: m.message ?? '—',
+            'monitor.name': selected.name,
+            'monitor.group': selected.group,
+            status: selected.status,
+            failures: String(selected.failures),
+            severity: selected.severity,
+            message: selected.message ?? '—',
           }
         : {}
       return request<Preview>('/templates/preview', 'POST', {
         template: { ...template, name: name || 'Preview' },
         provider: telegram ? 'telegram' : undefined,
         language: lang,
-        scenario: notificationScenarios.find((scenario) => scenario === monitor),
+        scenario,
         variables,
       })
     },
   })
+  function dismiss() {
+    if (!save.isPending) close()
+  }
+  function resetPreview() {
+    preview.reset()
+    if (save.error) save.reset()
+  }
   function append(key: string) {
     const el = text.current!
     const next = '{{' + key + '}}'
     const pos = el.selectionStart ?? body.length
     setBody(body.slice(0, pos) + next + body.slice(el.selectionEnd ?? pos))
-    preview.reset()
+    resetPreview()
     requestAnimationFrame(() => {
       el.focus()
       el.setSelectionRange(pos + next.length, pos + next.length)
@@ -154,111 +179,103 @@ function TemplateEditor({ item, close }: { item?: Template; close: () => void })
     <Modal
       wide
       title={item ? t('编辑模板', 'Edit template') : t('新建模板', 'New template')}
-      onClose={close}
+      onClose={dismiss}
     >
       <form
-        className="stack"
+        className="min-w-0"
+        aria-busy={save.isPending}
+        onChange={resetPreview}
         onSubmit={(e) => {
           e.preventDefault()
-          save.mutate()
+          if (!save.isPending) save.mutate()
         }}
       >
-        <div className="grid-fields">
-          <Field label={t('模板名称', 'Template name')}>
-            <Input value={name} required maxLength={120} onChange={(e) => setName(e.target.value)} />
-          </Field>
-          <Field label={t('格式', 'Format')}>
-            <select
-              value={format}
-              className="control"
-              onChange={(e) => setFormat(e.target.value as Template['format'])}
-            >
-              <option value="text">{t('纯文本', 'Plain text')}</option>
-              <option value="markdown">Markdown</option>
-            </select>
-          </Field>
-        </div>
-        <Field label={t('标题', 'Title')}>
-          <Input
-            required
-            value={title}
-            maxLength={200}
-            onChange={(e) => {
-              setTitle(e.target.value)
-              preview.reset()
-            }}
-          />
-        </Field>
-        <Field label={t('消息正文', 'Message body')}>
-          <textarea
-            ref={text}
-            required
-            className="control min-h-24 font-mono text-[13px]"
-            maxLength={8000}
-            value={body}
-            onChange={(e) => {
-              setBody(e.target.value)
-              preview.reset()
-            }}
-          />
-        </Field>
-        <div>
-          <span className="subtle">{t('点击变量插入正文', 'Insert a variable into the body')}</span>
-          <div className="row mt-2 flex-wrap">
-            {templateVariables.map((v) => (
-              <button
-                key={v}
-                type="button"
-                className="chip font-mono hover:bg-accent"
-                onClick={() => append(v)}
+        <fieldset className="stack" disabled={save.isPending}>
+          <div className="grid-fields">
+            <Field label={t('模板名称', 'Template name')}>
+              <Input value={name} required maxLength={120} onChange={(e) => setName(e.target.value)} />
+            </Field>
+            <Field label={t('格式', 'Format')}>
+              <select
+                value={format}
+                className="control"
+                onChange={(e) => setFormat(e.target.value as Template['format'])}
               >
-                {v}
-              </button>
-            ))}
+                {Object.entries(formats).map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {t(...label)}
+                  </option>
+                ))}
+              </select>
+            </Field>
           </div>
-        </div>
-        <CheckBox
-          checked={telegram}
-          onChange={(value) => {
-            setTelegram(value)
-            preview.reset()
-          }}
-        >
-          {t('预览 Telegram 格式', 'Preview Telegram format')}
-        </CheckBox>
-        <div className="row">
-          <select
-            aria-label={t('预览监控', 'Preview monitor')}
-            className="control flex-1"
-            value={monitor}
-            onChange={(e) => {
-              setMonitor(e.target.value)
-              preview.reset()
-            }}
-          >
-            <option value="">{t('预览变量占位符', 'Preview with placeholders')}</option>
-            <optgroup label={t('通知场景示例', 'Sample notifications')}>
-              <ScenarioOptions />
-            </optgroup>
-            {monitors?.map((m) => (
-              <option key={m.id} value={m.id}>
-                {m.name}
-              </option>
-            ))}
-          </select>
-          <Button
-            variant="outline"
-            type="button"
-            disabled={preview.isPending}
-            onClick={() => preview.mutate()}
-          >
-            <Eye />
-            {t('预览', 'Preview')}
-          </Button>
-        </div>
-        {preview.data && <MessagePreview {...preview.data} />}
-        <Failure error={save.error ?? preview.error} />
-        <FormActions onClose={close} pending={save.isPending} />
+          <Field label={t('标题', 'Title')}>
+            <Input required value={title} maxLength={200} onChange={(e) => setTitle(e.target.value)} />
+          </Field>
+          <Field label={t('消息正文', 'Message body')}>
+            <textarea
+              ref={text}
+              required
+              className="control min-h-24 font-mono text-[13px]"
+              maxLength={8000}
+              value={body}
+              onChange={(e) => setBody(e.target.value)}
+            />
+          </Field>
+          <div>
+            <span className="subtle">{t('点击变量插入正文', 'Insert a variable into the body')}</span>
+            <div className="row mt-2 flex-wrap">
+              {templateVariables.map((v) => (
+                <button
+                  key={v}
+                  type="button"
+                  className="chip font-mono hover:bg-accent"
+                  onClick={() => append(v)}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
+          </div>
+          <CheckBox checked={telegram} onChange={setTelegram}>
+            {t('预览 Telegram 格式', 'Preview Telegram format')}
+          </CheckBox>
+          <div className="row">
+            <select
+              aria-label={t('预览监控', 'Preview monitor')}
+              className="control flex-1"
+              value={monitor}
+              onChange={(e) => setMonitor(e.target.value)}
+            >
+              <option value="">{t('预览变量占位符', 'Preview with placeholders')}</option>
+              <optgroup label={t('通知场景示例', 'Sample notifications')}>
+                <ScenarioOptions />
+              </optgroup>
+              {missing && (
+                <option value={monitor} disabled>
+                  {t('监控不可用', 'Monitor unavailable')}
+                </option>
+              )}
+              {monitors?.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="outline"
+              type="button"
+              disabled={missing || preview.isPending}
+              onClick={() => preview.mutate()}
+            >
+              <Eye />
+              {t('预览', 'Preview')}
+            </Button>
+          </div>
+          {!missing && preview.data && <MessagePreview {...preview.data} />}
+          <Failure error={save.error ?? preview.error ?? monitorError} />
+          <FormActions onClose={dismiss} pending={save.isPending} />
+        </fieldset>
       </form>
     </Modal>
   )
@@ -302,17 +319,27 @@ export function Templates() {
             <div className="spread p-4" key={item.id}>
               <div className="min-w-0">
                 <div className="row">
-                  <h3 className="truncate font-semibold">{item.name}</h3>
-                  <span className="chip">{item.format}</span>
+                  <h3 className="truncate font-semibold" title={item.name}>
+                    {item.name}
+                  </h3>
+                  <span className="chip shrink-0">{t(...formats[item.format])}</span>
                 </div>
-                <p className="subtle mt-1 truncate">{item.title}</p>
+                <p className="subtle mt-1 truncate" title={item.title}>
+                  {item.title}
+                </p>
               </div>
               {admin && (
                 <div className="row">
-                  <IconButton label={t('编辑模板', 'Edit template')} onClick={() => setEditing(item)}>
+                  <IconButton
+                    label={t('编辑模板', 'Edit template') + ' · ' + item.name}
+                    onClick={() => setEditing(item)}
+                  >
                     <Pencil />
                   </IconButton>
-                  <IconButton label={t('删除模板', 'Delete template')} onClick={() => setRemove(item)}>
+                  <IconButton
+                    label={t('删除模板', 'Delete template') + ' · ' + item.name}
+                    onClick={() => setRemove(item)}
+                  >
                     <Trash2 />
                   </IconButton>
                 </div>

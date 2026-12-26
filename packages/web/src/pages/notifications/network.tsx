@@ -39,6 +39,7 @@ export function NetworkSettings({ draft, set }: { draft: Draft; set: (d: Draft) 
   const patch = (v: Partial<Draft>) => set({ ...draft, ...v })
   const keep = t('留空保留原值', 'Leave blank to keep')
   const active = Number(draft.allowAll) + Number(draft.proxy) + Number(draft.customCa)
+  const summary = active ? t('已启用 ' + active + ' 项', active + ' enabled') : t('默认', 'Default')
   return (
     <section className="min-w-0 border-t pt-3">
       <button
@@ -49,8 +50,8 @@ export function NetworkSettings({ draft, set }: { draft: Draft; set: (d: Draft) 
         onClick={() => expand(!open)}
       >
         {t('高级设置', 'Advanced settings')}
-        <span className="row text-xs font-normal text-muted-foreground">
-          {active ? t('已启用 ' + active + ' 项', active + ' enabled') : t('默认', 'Default')}
+        <span className="row text-xs font-normal text-muted-foreground" aria-live="polite">
+          {validNetwork(draft) ? summary : t('请补全设置', 'Incomplete settings')}
           <ChevronDown size={16} className={open ? 'rotate-180' : ''} />
         </span>
       </button>
@@ -90,6 +91,7 @@ export function NetworkSettings({ draft, set }: { draft: Draft; set: (d: Draft) 
               <Input
                 type="password"
                 autoComplete="new-password"
+                required={!draft.storedProxy}
                 value={draft.proxyUrl}
                 maxLength={4096}
                 placeholder={draft.storedProxy ? keep : 'https://proxy.example.org:3128'}
@@ -108,6 +110,7 @@ export function NetworkSettings({ draft, set }: { draft: Draft; set: (d: Draft) 
               <textarea
                 className="control min-h-28 font-mono text-xs"
                 spellCheck={false}
+                required={!draft.storedCa}
                 maxLength={32768}
                 placeholder={draft.storedCa ? keep : '-----BEGIN CERTIFICATE-----'}
                 value={draft.caPem}

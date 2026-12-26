@@ -55,30 +55,22 @@ export const statusPagePlugin = definePlugin({
       const { slug, title, published, ...definition } = page
       const id = existingId ?? randomUUID()
       const updatedAt = await db.tx(async (q) => {
-        const previous = existingId
-          ? readPage(
-              requireValue(
-                await q.one<PageRow>(`SELECT ${columns} FROM status_pages WHERE id=?` + lock, [id]),
-              ),
+        const row = existingId
+          ? requireValue(
+              await q.one<PageRow>(`SELECT ${columns} FROM status_pages WHERE id=?` + lock, [id]),
             )
           : undefined
+        const previous = row && readPage(row)
         if (previous && expected !== undefined && previous.updatedAt !== expected)
           throw new Problem(409, 'conflict')
         await verifyServices(q, page, previous)
         const now = Math.max(Date.now(), (previous?.updatedAt ?? 0) + 1)
         const values = [slug, title, +published, JSON.stringify(definition), now, id]
+        const sql = previous
+          ? 'UPDATE status_pages SET slug=?, title=?, published=?, definition=?, updated_at=? WHERE id=?'
+          : 'INSERT INTO status_pages(slug,title,published,definition,updated_at,id) VALUES(?,?,?,?,?,?)'
         try {
-          if (previous) {
-            await q.run(
-              'UPDATE status_pages SET slug=?, title=?, published=?, definition=?, updated_at=? WHERE id=?',
-              values,
-            )
-          } else {
-            await q.run(
-              'INSERT INTO status_pages(slug,title,published,definition,updated_at,id) VALUES(?,?,?,?,?,?)',
-              values,
-            )
-          }
+          await q.run(sql, values)
         } catch (error) {
           // PostgreSQL unique_violation and SQLITE_CONSTRAINT_UNIQUE.
           if (

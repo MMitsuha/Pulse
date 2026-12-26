@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import type { Sample } from '@pulse/types'
 import { useI18n } from '../../lib/i18n'
-import { messages, statusInfo } from '../../components/monitor-status'
-import { CheckResult, checkDuration } from './checks'
+import { messages } from '../../components/monitor-status'
+import { CheckResult, checkDuration, checkState } from './checks'
 
 export function Timeline({ samples }: { samples: Sample[] }) {
   const { t, lang, time } = useI18n()
@@ -14,16 +14,19 @@ export function Timeline({ samples }: { samples: Sample[] }) {
     <section className="check-history">
       <div className="row gap-3">
         <span className="shrink-0 text-xs text-muted-foreground">
-          {t('最近 ' + items.length + ' 次', 'Last ' + items.length + ' checks')}
+          {t(
+            `最近 ${items.length} 次`,
+            items.length === 1 ? 'Last check' : `Last ${items.length} checks`,
+          )}
         </span>
         <div
-          className="row min-w-0 flex-1 gap-0.5 sm:gap-1"
+          className="row min-w-0 flex-1 gap-px sm:gap-1"
           role="group"
           aria-label={t('检测记录', 'Check history')}
           onMouseLeave={() => setActive(undefined)}
         >
           {items.map((item, index) => {
-            const state = statusInfo[item.ok ? item.status : 'DOWN']
+            const state = checkState(item)
             const label = [
               time(item.at),
               state[lang],

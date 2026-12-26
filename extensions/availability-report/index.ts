@@ -26,25 +26,21 @@ export const report = definePlugin({
   ],
   apply() {},
   async page(ctx, config) {
-    const history = await ctx.metrics.history(config.range as Period)
+    const range = config.range as Period
+    const { points } = await ctx.metrics.history(range)
+    const labelLength = range === '24h' ? 13 : 10
     return {
       description: {
         zh: '按 UTC 时间段汇总所有服务的实际检测。',
         en: 'Checks across all services, grouped by UTC period.',
       },
-      rows: history.points
-        .slice()
-        .reverse()
-        .map((point) => {
-          const value = new Date(point.at)
-            .toISOString()
-            .slice(0, config.range === '24h' ? 13 : 10)
-            .replace('T', ' ')
-          return {
-            label: { zh: value, en: value },
-            value: point.uptime === null ? '—' : point.uptime.toFixed(2) + '% · ' + point.samples,
-          }
-        }),
+      rows: points.toReversed().map(({ at, uptime, samples }) => {
+        const label = new Date(at).toISOString().slice(0, labelLength).replace('T', ' ')
+        return {
+          label: { zh: label, en: label },
+          value: uptime === null ? '—' : `${uptime.toFixed(2)}% · ${samples}`,
+        }
+      }),
     }
   },
 })

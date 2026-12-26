@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { Search } from 'lucide-react'
 import { cn } from '../../lib/utils'
 
 function Input({ className, type, ...props }: React.ComponentProps<'input'>) {
@@ -18,3 +19,34 @@ function Input({ className, type, ...props }: React.ComponentProps<'input'>) {
 }
 
 export { Input }
+
+export function SearchBox({
+  label,
+  placeholder = label,
+  value,
+  set,
+  className,
+  maxLength,
+}: {
+  label: string
+  placeholder?: string
+  value: string
+  set: (value: string) => void
+  className?: string
+  maxLength?: number
+}) {
+  return (
+    <div className={cn('relative min-w-0 flex-1', className)}>
+      <Search className="pointer-events-none absolute top-2.5 left-3 text-muted-foreground" size={16} />
+      <Input
+        type="search"
+        className="pl-9"
+        aria-label={label}
+        placeholder={placeholder}
+        maxLength={maxLength}
+        value={value}
+        onChange={(e) => set(e.target.value)}
+      />
+    </div>
+  )
+}

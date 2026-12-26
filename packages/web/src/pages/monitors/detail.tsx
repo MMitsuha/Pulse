@@ -4,7 +4,7 @@ import { useParams, useNavigate } from '@tanstack/react-router'
 import { Activity, TriangleAlert, Clock3, Timer, KeySquare } from 'lucide-react'
 import type { Monitor, History, Sample, Period } from '@pulse/types'
 import { canKeepData, request, useData, useUser } from '../../lib/api'
-import { useI18n } from '../../lib/i18n'
+import { severityLabels, useI18n } from '../../lib/i18n'
 import { number } from '../../lib/utils'
 import { Failure, Loading, PageTabs, Modal, FormActions } from '../../components/common'
 import { Button } from '../../components/ui/button'
@@ -18,29 +18,28 @@ import { MonitorActions, BulkActions } from './actions'
 import { IncidentList } from '../incidents'
 import { Deliveries } from '../notifications/deliveries'
 import { MonitorEditor, PushKey } from './editor'
-
 import { MaintenanceSummary } from './maintenance'
 import { CheckHistory } from './check-history'
 import { SaveTemplate, useCopyMonitor } from './presets'
 import { Flapping } from './flapping'
 import { ProbePanel } from './probes'
+
 function Configuration({ m }: { m: Monitor }) {
-  const { t, time } = useI18n()
-  const admin = useUser().role !== 'viewer'
+  const { t, time, lang } = useI18n()
+  const canEdit = useUser().role !== 'viewer'
   const navigate = useNavigate()
   const [confirm, setConfirm] = useState(false)
   const key = useMutation({
     mutationFn: () => request<{ pushKey: string }>('/monitors/' + m.id + '/push-key', 'POST', {}),
     onSuccess: () => setConfirm(false),
   })
+  function dismiss() {
+    if (key.isPending) return
+    key.reset()
+    setConfirm(false)
+  }
   const values = [
-    [
-      t('告警等级', 'Alert severity'),
-      { Critical: t('严重', 'Critical'), Warning: t('警告', 'Warning'), Info: t('信息', 'Info') }[
-        m.severity
-      ],
-    ],
-
+    [t('告警等级', 'Alert severity'), severityLabels[m.severity][lang]],
     [t('监控类型', 'Provider'), m.provider.toUpperCase()],
     ...(m.provider !== 'heartbeat'
       ? [
@@ -71,14 +70,14 @@ function Configuration({ m }: { m: Monitor }) {
         ))}
         {m.windows.map((w, i) => (
           <div key={i} className="sm:col-span-2">
-            <dt className="subtle">{w.title}</dt>
+            <dt className="subtle [overflow-wrap:anywhere]">{w.title}</dt>
             <dd>
               {time(w.startsAt)} – {time(w.endsAt)}
             </dd>
           </div>
         ))}
       </dl>
-      {admin && (
+      {canEdit && (
         <div className="spread">
           <div className="row flex-wrap">
             <SaveTemplate monitor={m} />
@@ -89,41 +88,34 @@ function Configuration({ m }: { m: Monitor }) {
               </Button>
             )}
           </div>
-          <BulkActions
-            ids={[m.id]}
-            clear={() => {}}
-            onDelete={() => void navigate({ to: '/monitors' })}
-          />
+          <BulkActions monitors={[m]} onDelete={() => void navigate({ to: '/monitors' })} />
         </div>
       )}
-      {confirm && (
-        <Modal title={t('轮换上报密钥', 'Rotate heartbeat key')} onClose={() => setConfirm(false)}>
+      {canEdit && confirm && (
+        <Modal title={t('轮换上报密钥', 'Rotate heartbeat key')} onClose={dismiss}>
           <form
             className="stack"
             onSubmit={(e) => {
               e.preventDefault()
-              key.mutate()
+              if (!key.isPending) key.mutate()
             }}
           >
             <p>
               {t('当前上报地址将立即失效。', 'The current heartbeat URL will stop working immediately.')}
             </p>
             <Failure error={key.error} />
-            <FormActions
-              onClose={() => setConfirm(false)}
-              pending={key.isPending}
-              label={t('轮换', 'Rotate')}
-            />
+            <FormActions onClose={dismiss} pending={key.isPending} label={t('轮换', 'Rotate')} />
           </form>
         </Modal>
       )}
-      {key.data && <PushKey secret={key.data.pushKey} onClose={() => key.reset()} />}
+      {canEdit && key.data && <PushKey secret={key.data.pushKey} onClose={dismiss} />}
     </section>
   )
 }
 export function MonitorDetail() {
   const { id } = useParams({ strict: false })
   const { t, time, lang } = useI18n()
+  const canEdit = useUser().role !== 'viewer'
   const duplicate = useCopyMonitor()
   const [editing, setEditing] = useState<Monitor>()
   const [tab, setTab] = useState('results'),
@@ -131,7 +123,10 @@ export function MonitorDetail() {
     [latency, setLatency] = useState(true)
   const { data: m, error } = useData<Monitor>('/monitors/' + id, true, 30000)
   const checks = useData<Sample[]>('/monitors/' + id + '/results', true, 30000)
-  const history = useData<History>('/history/' + id + '?range=' + range, true, 30000)
+  const historyQuery = useData<History>('/history/' + id + '?range=' + range, true, 30000)
+  const history = canKeepData(historyQuery.error) ? historyQuery.data : undefined
+  const samples = canKeepData(checks.error) ? checks.data : undefined
+  const rangeControl = <Range range={range} set={setRange} />
   if (!m || !canKeepData(error)) return error ? <Failure error={error} /> : <Loading />
   return (
     <>
@@ -142,7 +137,7 @@ export function MonitorDetail() {
             <Flapping monitor={m} />
             <State status={m.status} failures={m.failures} threshold={m.failureThreshold} />
           </div>
-          <p className="subtle mt-1">
+          <p className="subtle mt-1 [overflow-wrap:anywhere]">
             {m.provider.toUpperCase()}
             {m.group && ' · ' + m.group}
             {m.checkedAt && ' · ' + time(m.checkedAt)}
@@ -164,24 +159,26 @@ export function MonitorDetail() {
           </p>
           <MaintenanceSummary monitor={m} />
         </div>
-        <MonitorActions monitor={m} onEdit={setEditing} onCopy={duplicate.copy} expanded />
+        <MonitorActions key={m.id} monitor={m} onEdit={setEditing} onCopy={duplicate.copy} expanded />
       </header>
 
-      {duplicate.editor}
-      {editing?.id === m.id && <MonitorEditor monitor={editing} onClose={() => setEditing(undefined)} />}
-      <Failure error={error ?? history.error} />
-      {history.data && (
+      {canEdit && duplicate.editor}
+      {canEdit && editing?.id === m.id && (
+        <MonitorEditor monitor={editing} onClose={() => setEditing(undefined)} />
+      )}
+      <Failure error={error ?? historyQuery.error} />
+      {history ? (
         <>
           <Metrics
             items={[
               [
                 t('可用率', 'Uptime'),
-                number(history.data.uptime, '%', 2),
+                number(history.uptime, '%', 2),
                 Activity,
                 m.status === 'DOWN' ? 'var(--danger)' : m.status === 'UP' ? 'var(--success)' : undefined,
               ],
               [t('最近响应', 'Last response'), number(m.latencyMs, ' ms'), Timer],
-              [t('平均响应', 'Average response'), number(history.data.latencyMs, ' ms'), Clock3],
+              [t('平均响应', 'Average response'), number(history.latencyMs, ' ms'), Clock3],
               [
                 t('连续失败', 'Failures in a row'),
                 m.failures,
@@ -192,16 +189,31 @@ export function MonitorDetail() {
           />
           <Percentiles monitorId={m.id} range={range} />
           <HistoryPanel
-            history={history.data}
+            history={history}
             range={range}
             latency={latency}
             setLatency={setLatency}
-            samples={checks.data}
-            rangeControl={<Range range={range} set={setRange} />}
+            samples={samples}
+            rangeControl={rangeControl}
           >
-            <Timeline samples={checks.data ?? []} />
+            <Timeline samples={samples ?? []} />
           </HistoryPanel>
         </>
+      ) : (
+        <div className="spread">
+          {rangeControl}
+          {historyQuery.error ? (
+            <Button
+              variant="outline"
+              disabled={historyQuery.isFetching}
+              onClick={() => void historyQuery.refetch()}
+            >
+              {t('重试', 'Try again')}
+            </Button>
+          ) : (
+            <Loading />
+          )}
+        </div>
       )}
       {['http', 'tcp', 'dns', 'tls', 'websocket', 'ping'].includes(m.provider) && (
         <ProbePanel key={m.id} monitor={m} />
@@ -229,7 +241,7 @@ export function MonitorDetail() {
           </div>
         ) : (
           <div className="inset">
-            <Configuration m={m} />
+            <Configuration key={m.id} m={m} />
           </div>
         )}
       </section>

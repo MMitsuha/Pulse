@@ -213,15 +213,11 @@ export function agentRoutes(ctx: Context, save: Save) {
           [row.created_by],
         )
         const bound = await bindings(q, row.id)
+        const limit = Math.min(25, 300 - Object.keys(bound).length)
         if (admin)
           for (const r of snapshot.resources) {
-            if (
-              !r.discover ||
-              Object.hasOwn(bound, r.key) ||
-              created >= 25 ||
-              Object.keys(bound).length + created >= 300
-            )
-              continue
+            if (created >= limit) break
+            if (!r.discover || Object.hasOwn(bound, r.key)) continue
             // An agent never supplies a target URL, access grant, credentials or alert policy.
             const saved = await save(
               admin,

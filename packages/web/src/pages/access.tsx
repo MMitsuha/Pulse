@@ -61,6 +61,7 @@ export function Access({ session }: { session: Session }) {
                 <Input
                   type={show ? 'text' : 'password'}
                   id="password"
+                  aria-describedby={setup ? 'password-hint' : undefined}
                   name="password"
                   required
                   autoComplete={setup ? 'new-password' : 'current-password'}
@@ -77,7 +78,7 @@ export function Access({ session }: { session: Session }) {
                 </IconButton>
               </div>
               {setup && (
-                <span className="subtle text-xs">
+                <span id="password-hint" className="subtle text-xs">
                   {t('请使用至少 12 个字符', 'Use at least 12 characters')}
                 </span>
               )}

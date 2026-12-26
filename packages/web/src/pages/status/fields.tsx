@@ -31,8 +31,9 @@ export function ServiceFields({
   const groups = useId()
   const [labels] = useState(createServiceLabels)
   const [savedIds] = useState(() => new Set(services.map((s) => s.monitorId)))
-  const { data, error, refetch } = useData<Monitor[]>('/monitors')
+  const { data, error, isFetching, refetch } = useData<Monitor[]>('/monitors')
   const monitors = canKeepData(error) ? data : undefined
+  const byId = new Map(monitors?.map((m) => [m.id, m]))
   const ungrouped = t('未分组', 'Ungrouped')
   const additions = serviceAdditions(services, monitors ?? [], labels, ungrouped)
   const added = services.filter((s) => s.monitorId && !savedIds.has(s.monitorId)).length
@@ -41,8 +42,7 @@ export function ServiceFields({
     onChange(services.map((s, j) => (i === j ? next : s)))
   }
   function selectMonitor(i: number, monitorId: string) {
-    const monitor = monitors?.find((m) => m.id === monitorId)
-    update(i, labels.select(services[i], monitor, ungrouped))
+    update(i, labels.select(services[i], byId.get(monitorId), ungrouped))
   }
   function move(i: number, by: number) {
     const list = services.slice()
@@ -75,7 +75,13 @@ export function ServiceFields({
       {error ? (
         <div className="spread">
           <Failure error={error} />
-          <Button type="button" variant="outline" size="sm" onClick={() => void refetch()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+          >
             {t('重试', 'Try again')}
           </Button>
         </div>
@@ -112,10 +118,15 @@ export function ServiceFields({
         ))}
       </datalist>
       {services.map((service, i) => {
-        const missing =
-          service.monitorId && monitors && !monitors.some((m) => m.id === service.monitorId)
+        const missing = service.monitorId && monitors && !byId.has(service.monitorId)
+        const warningId = `${groups}-missing-${i}`
         return (
-          <div className="stack gap-3 rounded-lg border p-3" key={i}>
+          <div
+            className="stack gap-3 rounded-lg border p-3"
+            key={i}
+            role="group"
+            aria-label={t('公开服务', 'Public service') + ' ' + (i + 1)}
+          >
             <div className="row items-end">
               <Field className="flex-1" label={t('内部监控', 'Private monitor') + ' ' + (i + 1)}>
                 <select
@@ -123,6 +134,7 @@ export function ServiceFields({
                   className="control"
                   value={service.monitorId}
                   disabled={!monitors}
+                  aria-describedby={missing ? warningId : undefined}
                   onChange={(e) => selectMonitor(i, e.target.value)}
                 >
                   <option value="">{t('选择监控', 'Select a monitor')}</option>
@@ -144,14 +156,14 @@ export function ServiceFields({
                 {services.length > 1 && (
                   <>
                     <IconButton
-                      label={t('上移服务', 'Move service up')}
+                      label={t(`上移服务 ${i + 1}`, `Move service ${i + 1} up`)}
                       disabled={i === 0}
                       onClick={() => move(i, -1)}
                     >
                       <ArrowUp />
                     </IconButton>
                     <IconButton
-                      label={t('下移服务', 'Move service down')}
+                      label={t(`下移服务 ${i + 1}`, `Move service ${i + 1} down`)}
                       disabled={i === services.length - 1}
                       onClick={() => move(i, 1)}
                     >
@@ -168,7 +180,7 @@ export function ServiceFields({
               </div>
             </div>
             {missing && (
-              <p className="text-xs text-destructive">
+              <p id={warningId} className="text-xs text-destructive">
                 {t(
                   '此服务已从公开页面隐藏，请更换监控或移除服务。',
                   'This service is hidden. Replace its monitor or remove the service.',
@@ -203,6 +215,10 @@ export function ServiceFields({
   )
 }
 
+export function invalidWindow(notice: StatusNotice) {
+  return notice.endsAt !== null && notice.endsAt <= notice.startsAt
+}
+
 export function NoticeFields({
   notices,
   onChange,
@@ -211,6 +227,7 @@ export function NoticeFields({
   onChange: (notices: StatusNotice[]) => void
 }) {
   const { t } = useI18n()
+  const id = useId()
   function update(i: number, patch: Partial<StatusNotice>) {
     onChange(notices.map((n, j) => (i === j ? { ...n, ...patch } : n)))
   }
@@ -249,79 +266,89 @@ export function NoticeFields({
           'Use local time. Future events appear as scheduled. Add an end time to mark an incident as resolved.',
         )}
       </p>
-      {notices.map((notice, i) => (
-        <div className="stack gap-3 rounded-lg border p-3" key={i}>
-          <div className="row items-end">
-            <Field label={t('公告类型', 'Type')} className="flex-1">
-              <select
-                className="control"
-                value={notice.kind}
-                onChange={(e) =>
-                  update(i, { kind: e.target.value === 'maintenance' ? 'maintenance' : 'incident' })
-                }
+      {notices.map((notice, i) => {
+        const errorId = invalidWindow(notice) ? `${id}-end-${i}` : undefined
+        return (
+          <div
+            className="stack gap-3 rounded-lg border p-3"
+            key={i}
+            role="group"
+            aria-label={t('公告', 'Announcement') + ' ' + (i + 1)}
+          >
+            <div className="row items-end">
+              <Field label={t('公告类型', 'Type')} className="flex-1">
+                <select
+                  className="control"
+                  value={notice.kind}
+                  onChange={(e) =>
+                    update(i, { kind: e.target.value === 'maintenance' ? 'maintenance' : 'incident' })
+                  }
+                >
+                  <option value="incident">{t('故障公告', 'Incident')}</option>
+                  <option value="maintenance">{t('维护公告', 'Maintenance')}</option>
+                </select>
+              </Field>
+              <IconButton
+                label={t('移除公告', 'Remove announcement') + ' ' + (i + 1)}
+                onClick={() => onChange(notices.filter((_, j) => i !== j))}
               >
-                <option value="incident">{t('故障公告', 'Incident')}</option>
-                <option value="maintenance">{t('维护公告', 'Maintenance')}</option>
-              </select>
-            </Field>
-            <IconButton
-              label={t('移除公告', 'Remove announcement') + ' ' + (i + 1)}
-              onClick={() => onChange(notices.filter((_, j) => i !== j))}
-            >
-              <Trash2 />
-            </IconButton>
-          </div>
-          <Field label={t('公告标题', 'Announcement title')}>
-            <Input
-              required
-              maxLength={100}
-              pattern=".*\S.*"
-              value={notice.title}
-              onChange={(e) => update(i, { title: e.target.value })}
-            />
-          </Field>
-          <Field label={t('公告正文', 'Message')}>
-            <textarea
-              className="control"
-              rows={3}
-              maxLength={2000}
-              value={notice.body}
-              onChange={(e) => update(i, { body: e.target.value })}
-            />
-          </Field>
-          <div className="grid-fields gap-3">
-            <Field label={t('开始时间', 'Start time')}>
+                <Trash2 />
+              </IconButton>
+            </div>
+            <Field label={t('公告标题', 'Announcement title')}>
               <Input
                 required
-                type="datetime-local"
-                value={Number.isFinite(notice.startsAt) ? localDate(notice.startsAt) : ''}
-                onChange={(e) => update(i, { startsAt: Date.parse(e.target.value) })}
+                maxLength={statusLabelMaxLength}
+                pattern=".*\S.*"
+                value={notice.title}
+                onChange={(e) => update(i, { title: e.target.value })}
               />
             </Field>
-            <Field
-              label={
-                notice.kind === 'maintenance'
-                  ? t('结束时间', 'End time')
-                  : t('结束时间（可选）', 'End time (optional)')
-              }
-            >
-              <Input
-                required={notice.kind === 'maintenance'}
-                type="datetime-local"
-                value={notice.endsAt === null ? '' : localDate(notice.endsAt)}
-                onChange={(e) =>
-                  update(i, { endsAt: e.target.value ? Date.parse(e.target.value) : null })
+            <Field label={t('公告正文', 'Message')}>
+              <textarea
+                className="control"
+                rows={3}
+                maxLength={2000}
+                value={notice.body}
+                onChange={(e) => update(i, { body: e.target.value })}
+              />
+            </Field>
+            <div className="grid-fields gap-3">
+              <Field label={t('开始时间', 'Start time')}>
+                <Input
+                  required
+                  type="datetime-local"
+                  value={Number.isFinite(notice.startsAt) ? localDate(notice.startsAt) : ''}
+                  onChange={(e) => update(i, { startsAt: Date.parse(e.target.value) })}
+                />
+              </Field>
+              <Field
+                label={
+                  notice.kind === 'maintenance'
+                    ? t('结束时间', 'End time')
+                    : t('结束时间（可选）', 'End time (optional)')
                 }
-              />
-            </Field>
+              >
+                <Input
+                  required={notice.kind === 'maintenance'}
+                  type="datetime-local"
+                  aria-invalid={!!errorId}
+                  aria-describedby={errorId}
+                  value={notice.endsAt === null ? '' : localDate(notice.endsAt)}
+                  onChange={(e) =>
+                    update(i, { endsAt: e.target.value ? Date.parse(e.target.value) : null })
+                  }
+                />
+              </Field>
+            </div>
+            {errorId && (
+              <p className="text-xs text-destructive" id={errorId} aria-live="polite">
+                {t('结束时间必须晚于开始时间。', 'The end must be after the start.')}
+              </p>
+            )}
           </div>
-          {notice.endsAt !== null && notice.endsAt <= notice.startsAt && (
-            <p className="text-xs text-destructive">
-              {t('结束时间必须晚于开始时间。', 'The end must be after the start.')}
-            </p>
-          )}
-        </div>
-      ))}
+        )
+      })}
     </section>
   )
 }

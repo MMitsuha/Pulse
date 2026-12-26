@@ -1,4 +1,5 @@
 import { definePlugin, worker, type ScheduledMonitor } from '@pulse/sdk'
+import { checkBudgetMs } from '../monitors/state'
 import { execute } from './check'
 export const schedulerPlugin = definePlugin({
   id: 'scheduler',
@@ -38,7 +39,7 @@ export const schedulerPlugin = definePlugin({
       const signals = [lifecycle, local.signal]
       if (provider?.lifecycle) signals.push(provider.lifecycle)
       const boundary = job.windows.find((w) => w.startsAt > job.claimedAt)?.startsAt
-      if (boundary && boundary - job.claimedAt <= (job.retries + 1) * (job.timeoutMs + 2500)) {
+      if (boundary && boundary - job.claimedAt <= checkBudgetMs(job)) {
         signals.push(AbortSignal.timeout(Math.max(0, boundary - Date.now())))
       }
       const signal = AbortSignal.any(signals)

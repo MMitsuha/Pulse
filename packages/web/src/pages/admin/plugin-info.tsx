@@ -30,32 +30,33 @@ const names: Record<string, string> = {
   web: 'Web 控制台',
 }
 
+const kinds: Record<PluginKind, [string, string]> = {
+  service: ['服务', 'Service'],
+  infrastructure: ['基础设施', 'Infrastructure'],
+  monitor: ['监控', 'Monitor'],
+  notifier: ['通知', 'Notifier'],
+  web: ['界面', 'Web'],
+}
+const states: Record<string, [string, string]> = {
+  ACTIVE: ['运行中', 'Active'],
+  DISABLED: ['已停用', 'Disabled'],
+  FAILED: ['失败', 'Failed'],
+  PENDING: ['等待依赖', 'Waiting for dependencies'],
+  LOADING: ['加载中', 'Loading'],
+  UPDATING: ['更新中', 'Updating'],
+  VALIDATING: ['验证中', 'Validating'],
+  UNLOADING: ['卸载中', 'Unloading'],
+  DISPOSED: ['已卸载', 'Disposed'],
+  'Activation failed': ['激活失败', 'Activation failed'],
+  'Execution error': ['运行错误', 'Execution error'],
+  'Rollback failed': ['回滚失败', 'Rollback failed'],
+}
+
 export function usePluginLabels() {
   const { t, lang } = useI18n()
-  const kinds: Record<PluginKind, string> = {
-    service: t('服务', 'Service'),
-    infrastructure: t('基础设施', 'Infrastructure'),
-    monitor: t('监控', 'Monitor'),
-    notifier: t('通知', 'Notifier'),
-    web: t('界面', 'Web'),
-  }
-  const states: Record<string, string> = {
-    ACTIVE: t('运行中', 'Active'),
-    DISABLED: t('已停用', 'Disabled'),
-    FAILED: t('失败', 'Failed'),
-    PENDING: t('等待依赖', 'Waiting for dependencies'),
-    LOADING: t('加载中', 'Loading'),
-    UPDATING: t('更新中', 'Updating'),
-    VALIDATING: t('验证中', 'Validating'),
-    UNLOADING: t('卸载中', 'Unloading'),
-    DISPOSED: t('已卸载', 'Disposed'),
-    'Activation failed': t('激活失败', 'Activation failed'),
-    'Execution error': t('运行错误', 'Execution error'),
-    'Rollback failed': t('回滚失败', 'Rollback failed'),
-  }
   return {
     kinds,
-    state: (value: string) => (Object.hasOwn(states, value) ? states[value] : value),
+    state: (value: string) => (Object.hasOwn(states, value) ? t(...states[value]) : value),
     name: (plugin: PluginInfo) =>
       plugin.navigation?.label[lang] ??
       (lang === 'zh' && Object.hasOwn(names, plugin.id) ? names[plugin.id] : plugin.name),
@@ -86,7 +87,7 @@ export function PluginDetails({ plugin }: { plugin: PluginInfo }) {
     <div className="stack">
       <div className="spread">
         <div className="row min-w-0 flex-wrap">
-          <span className="chip">{kinds[plugin.kind]}</span>
+          <span className="chip">{t(...kinds[plugin.kind])}</span>
           <code className="text-xs">
             {plugin.id} · v{plugin.version}
           </code>

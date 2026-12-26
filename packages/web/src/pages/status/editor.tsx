@@ -14,7 +14,7 @@ import { useI18n } from '../../lib/i18n'
 import { PageMark, StatusError } from './common'
 import { AddressFields } from './address-fields'
 import { statusSlug } from './slug'
-import { NoticeFields, ServiceFields } from './fields'
+import { invalidWindow, NoticeFields, ServiceFields } from './fields'
 
 const initial: StatusPageInput = {
   title: '',
@@ -60,8 +60,7 @@ export function PageEditor({ page, onClose }: { page?: StatusPage; onClose: () =
   const upload = useMutation({ mutationFn: loadLogo, onSuccess: (logo) => patch({ logo }) })
   const save = useMutation({
     mutationFn: async () => {
-      if (form.notices.some((n) => n.endsAt !== null && n.endsAt <= n.startsAt))
-        throw new ApiError(400, 'invalid_window')
+      if (form.notices.some(invalidWindow)) throw new ApiError(400, 'invalid_window')
       return request<StatusPage>(
         page ? '/status-pages/' + page.id : '/status-pages',
         page ? 'PUT' : 'POST',
@@ -73,7 +72,8 @@ export function PageEditor({ page, onClose }: { page?: StatusPage; onClose: () =
       onClose()
     },
   })
-  const taken = save.error instanceof ApiError && save.error.message === 'slug_taken'
+  const errorCode = save.error instanceof ApiError ? save.error.message : undefined
+  const taken = errorCode === 'slug_taken'
   function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!save.isPending && !upload.isPending) save.mutate()
@@ -160,7 +160,13 @@ export function PageEditor({ page, onClose }: { page?: StatusPage; onClose: () =
             </Field>
           </div>
           <ServiceFields services={form.services} onChange={(services) => patch({ services })} />
-          <NoticeFields notices={form.notices} onChange={(notices) => patch({ notices })} />
+          <NoticeFields
+            notices={form.notices}
+            onChange={(notices) => {
+              if (errorCode === 'invalid_window') save.reset()
+              patch({ notices })
+            }}
+          />
           <div className="stack gap-1 rounded-lg border bg-sidebar p-3">
             <CheckBox checked={form.published} onChange={(published) => patch({ published })}>
               {t('公开发布', 'Publish publicly')}

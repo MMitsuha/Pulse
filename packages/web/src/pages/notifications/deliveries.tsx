@@ -1,16 +1,6 @@
 import { useState } from 'react'
 import { useMutation } from '@tanstack/react-query'
-import {
-  CircleCheck,
-  CircleX,
-  Clock3,
-  Forward,
-  LoaderCircle,
-  RotateCw,
-  Send,
-  Undo2,
-  XCircle,
-} from 'lucide-react'
+import { CircleCheck, CircleX, Clock3, Forward, LoaderCircle, RotateCw, Send, Undo2 } from 'lucide-react'
 import type { Delivery, DeliveryKind, NotificationChannel } from '@pulse/types'
 import { useData, useUser, request, invalidate } from '../../lib/api'
 import { deliveryReason } from './reason'
@@ -32,7 +22,7 @@ const kinds: Record<DeliveryKind, [string, string]> = {
 const deliveryStatuses = {
   sent: { zh: '已送达', en: 'Sent', color: 'var(--success)', icon: CircleCheck },
   failed: { zh: '失败', en: 'Failed', color: 'var(--danger)', icon: CircleX },
-  cancelled: { zh: '已取消', en: 'Cancelled', color: 'var(--muted-foreground)', icon: XCircle },
+  cancelled: { zh: '已取消', en: 'Cancelled', color: 'var(--muted-foreground)', icon: CircleX },
   retry: { zh: '等待重试', en: 'Retrying', color: 'var(--warn)', icon: RotateCw },
   sending: { zh: '发送中', en: 'Sending', color: 'var(--chart)', icon: LoaderCircle },
   pending: { zh: '待发送', en: 'Queued', color: 'var(--muted-foreground)', icon: Clock3 },
@@ -71,8 +61,9 @@ function DeliveryDetails({
   )
 }
 function DeliveryBody({ item, open }: { item: Delivery; open: (id: string) => void }) {
-  const { t, time, lang } = useI18n(),
-    user = useUser()
+  const { t, time, lang } = useI18n()
+  const user = useUser()
+  const { parentId } = item
   const retry = useMutation({
     mutationFn: () => request<{ id: string }>('/deliveries/' + item.id + '/resend', 'POST', {}),
     onSuccess: () => invalidate('/deliveries'),
@@ -80,17 +71,15 @@ function DeliveryBody({ item, open }: { item: Delivery; open: (id: string) => vo
   return (
     <>
       <div className="spread">
-        <div className="row font-medium">
+        <div className="row min-w-0 font-medium [overflow-wrap:anywhere]">
           <Send size={15} />
           {item.channelName}
         </div>
         <DeliveryState item={item} />
       </div>
-      <div className="rounded-lg border bg-muted p-4">
-        <h3 className="font-medium break-words">{item.title}</h3>
-        {item.body && (
-          <p className="mt-2 text-[13px] leading-6 break-words whitespace-pre-line">{item.body}</p>
-        )}
+      <div className="min-w-0 rounded-lg border bg-muted p-4 [overflow-wrap:anywhere]">
+        <h3 className="font-medium">{item.title}</h3>
+        {item.body && <p className="mt-2 text-[13px] leading-6 whitespace-pre-line">{item.body}</p>}
       </div>
       <dl className="grid gap-2 text-[13px]">
         {[
@@ -109,18 +98,18 @@ function DeliveryBody({ item, open }: { item: Delivery; open: (id: string) => vo
         ))}
       </dl>
       {item.error && (
-        <p className="rounded-md bg-[var(--danger-bg)] p-3 text-[13px] text-destructive">
+        <p className="rounded-md bg-[var(--danger-bg)] p-3 text-[13px] text-destructive [overflow-wrap:anywhere]">
           {deliveryReason(item.error, lang)}
         </p>
       )}
-      {item.parentId && (
-        <button type="button" className="link w-fit text-[13px]" onClick={() => open(item.parentId!)}>
+      {parentId && (
+        <button type="button" className="link w-fit text-[13px]" onClick={() => open(parentId)}>
           {t('查看原投递', 'View original delivery')}
         </button>
       )}
       <Failure error={retry.error} />
       {retry.isSuccess ? (
-        <p className="row text-[var(--success)]" role="status">
+        <p className="row flex-wrap text-[var(--success)]" role="status">
           <CircleCheck size={16} />
           {t('已创建新的投递记录', 'Resend queued')}
           <button type="button" className="link" onClick={() => open(retry.data.id)}>
@@ -142,7 +131,7 @@ function DeliveryBody({ item, open }: { item: Delivery; open: (id: string) => vo
 export function Deliveries({ monitorId, incidentId }: { monitorId?: string; incidentId?: string }) {
   const { t, time, lang } = useI18n()
   const [selected, setSelected] = useState('')
-  const [filter, setFilter] = useState('')
+  const [status, setStatus] = useState('')
   const [channelId, setChannelId] = useState('')
   const [kind, setKind] = useState('')
   const showFilters = !monitorId && !incidentId
@@ -152,7 +141,7 @@ export function Deliveries({ monitorId, incidentId }: { monitorId?: string; inci
     error,
     pager,
   } = useLogPage<Delivery>(
-    queryPath('/deliveries', { monitorId, incidentId, channelId, kind, status: filter }),
+    queryPath('/deliveries', { monitorId, incidentId, channelId, kind, status }),
     (item) => item.createdAt,
     15000,
   )
@@ -191,14 +180,14 @@ export function Deliveries({ monitorId, incidentId }: { monitorId?: string; inci
           </select>
           <select
             className="control w-auto"
-            value={filter}
-            onChange={(e) => setFilter(e.target.value)}
+            value={status}
+            onChange={(e) => setStatus(e.target.value)}
             aria-label={t('投递状态', 'Delivery status')}
           >
             <option value="">{t('全部状态', 'All statuses')}</option>
             {Object.entries(deliveryStatuses).map(([k, v]) => (
               <option value={k} key={k}>
-                {t(v.zh, v.en)}
+                {v[lang]}
               </option>
             ))}
           </select>

@@ -7,6 +7,7 @@ import { certificateRoutes } from './certificates'
 import { monitorTemplateRoutes } from './templates'
 import { probeRoutes } from './probes'
 import { lockDependencies, validateDependencies } from './dependencies'
+import { recheckFlappingAlerts } from './flapping'
 import {
   monitorSchema,
   monitorBatchSchema,
@@ -25,7 +26,8 @@ import {
 } from '@pulse/sdk'
 import { digest, secret } from '@pulse/server'
 import {
-  getWindows,
+  getMonitor,
+  getMonitorWindows,
   readMonitors,
   readSamples,
   replaceWindows,
@@ -56,10 +58,8 @@ export function monitorRoutes(ctx: Context) {
   probeRoutes(ctx)
   const { api, db, bus, providers, vault, journal, auth } = ctx
   const rowLock = db.dialect === 'postgres' ? ' FOR UPDATE' : ''
-  const getRow = async (q: Query, id: string) =>
-    requireValue(await q.one<MonitorRow>('SELECT * FROM monitors WHERE id=?' + rowLock, [id]))
-  const changed = (id: string) => {
-    bus.emit('cancel', id)
+  const changed = (id: string, cancel = true) => {
+    if (cancel) bus.emit('cancel', id)
     bus.emit('changed', 'monitors', id)
     bus.emit('results')
   }
@@ -88,7 +88,7 @@ export function monitorRoutes(ctx: Context) {
     const persist = async (q: Query) => {
       await validateDependencies(q, id, definition.dependsOn ?? [], db.dialect)
       const now = Date.now()
-      const prev = existingId ? await getRow(q, existingId) : undefined
+      const prev = existingId ? await getMonitor(q, existingId, rowLock) : undefined
       if (prev && prev.provider !== provider) throw new Problem(409, 'provider_immutable')
       const previous = prev ? settings(prev) : undefined
       if (!definition.dependsOn && previous?.dependsOn) definition.dependsOn = previous.dependsOn
@@ -126,13 +126,15 @@ export function monitorRoutes(ctx: Context) {
       }
       guardDestination(plugin.fields, prior, config, normalized)
       const encrypted = vault.seal(normalized, 'monitor:' + id)
-      const currentWindows = prev ? ((await getWindows(q, id)).get(id) ?? []) : []
+      const currentWindows = prev ? await getMonitorWindows(q, id) : []
       const currentKey = windowKey(currentWindows)
+      const expectedKey = prev && expectedWindows && windowKey(expectedWindows)
       let windows = submitted
-      if (prev && expectedWindows && currentKey !== windowKey(expectedWindows)) {
+      if (expectedKey && currentKey !== expectedKey) {
         // Saving unrelated fields must not overwrite a calendar changed by another operator.
-        if (windowKey(submitted) === windowKey(expectedWindows)) windows = currentWindows
-        else if (windowKey(submitted) !== currentKey) throw new Problem(409, 'maintenance_conflict')
+        const submittedKey = windowKey(submitted)
+        if (submittedKey === expectedKey) windows = currentWindows
+        else if (submittedKey !== currentKey) throw new Problem(409, 'maintenance_conflict')
       }
       const maintenance = maintenanceAt(windows, now)
       const changedProbe = accessChanged || JSON.stringify(existing) !== JSON.stringify(normalized)
@@ -164,10 +166,7 @@ export function monitorRoutes(ctx: Context) {
         else if (flapChanged)
           await q.run("UPDATE monitors SET flips='[]',flapping_since=NULL WHERE id=?", [id])
         if ((reset || flapChanged) && prev.flapping_since != null)
-          await q.run(
-            'UPDATE alert_work SET due_at=? WHERE incident_id IN (SELECT id FROM incidents WHERE monitor_id=?) AND due_at>?',
-            [now, id, now],
-          )
+          await recheckFlappingAlerts(q, id, now)
         const scheduleChanged =
           reschedule ||
           old.intervalSec !== definition.intervalSec ||
@@ -273,30 +272,17 @@ export function monitorRoutes(ctx: Context) {
     }
     if (within) return { id, pushKey, resetJob: await persist(within) }
     const resetJob = await db.tx(persist)
-    if (resetJob) bus.emit('cancel', id)
-    bus.emit('changed', 'monitors', id)
-    bus.emit('results')
+    changed(id, resetJob)
     bus.emit('incidents')
     return { id, pushKey }
   }
   agentRoutes(ctx, save)
   changeRoutes(ctx, save)
-  api.route(ctx, 'GET', '/monitors', 'read', ({ user }) =>
-    readMonitors(db, ctx.metrics, providers, vault, auth.allowed(user, 'monitors:write')),
-  )
+  const read = (user: Principal | null, id?: string) =>
+    readMonitors(db, ctx.metrics, providers, vault, auth.allowed(user, 'monitors:write'), id)
+  api.route(ctx, 'GET', '/monitors', 'read', ({ user }) => read(user))
   api.route(ctx, 'GET', '/monitors/:id', 'read', async ({ user, params }) =>
-    requireValue(
-      (
-        await readMonitors(
-          db,
-          ctx.metrics,
-          providers,
-          vault,
-          auth.allowed(user, 'monitors:write'),
-          params.id,
-        )
-      )[0],
-    ),
+    requireValue((await read(user, params.id))[0]),
   )
   api.route(ctx, 'GET', '/monitors/:id/results', 'read', ({ params, query, user }) =>
     readSamples(db, params.id, query, auth.allowed(user, 'monitors:write')),
@@ -317,9 +303,9 @@ export function monitorRoutes(ctx: Context) {
     const preserveLease = new Set<string>()
     await db.tx(async (q) => {
       const now = Date.now()
-      const entry = command.action === 'maintenance' ? command.window : null
       let calendar: Maintenance[] | null = null
-      if (command.action === 'maintenance' && entry) {
+      if (command.action === 'maintenance') {
+        const entry = command.window
         if ('durationSec' in entry) {
           if (command.repeat) throw new Problem(400, 'invalid_window')
           calendar = [{ title: entry.title, startsAt: now, endsAt: now + entry.durationSec * 1000 }]
@@ -333,13 +319,13 @@ export function monitorRoutes(ctx: Context) {
         await ctx.references.detachMonitors(q, ids)
       }
       for (const id of ids) {
-        const row = await getRow(q, id)
+        const row = await getMonitor(q, id, rowLock)
         if (command.action === 'delete') {
           modified.push(id)
           await q.run('DELETE FROM monitors WHERE id=?', [id])
           continue
         }
-        const windows = (await getWindows(q, id)).get(id) ?? []
+        const windows = await getMonitorWindows(q, id)
         if (command.action === 'maintenance' || command.action === 'end-maintenance') {
           const change = await changeMaintenance(q, journal, row, windows, now, calendar)
           if (change === 'preserve') preserveLease.add(id)

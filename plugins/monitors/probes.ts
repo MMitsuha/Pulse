@@ -1,10 +1,11 @@
 import type { Context } from 'cordis'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { Problem, requireValue, type Query } from '@pulse/sdk'
+import { Problem, type Query } from '@pulse/sdk'
 import { digest, secret } from '@pulse/server'
 import { maintenanceAt, type RegionalProbe, type RegionalSample } from '@pulse/types'
-import { getWindows, settings, type MonitorRow } from './records'
+import { getMonitor, getMonitorWindows, settings, type MonitorRow } from './records'
+import { nextDue } from './state'
 
 const registration = z.strictObject({
   region: z
@@ -39,29 +40,29 @@ interface ProbeRow {
 function summary(row: ProbeRow, suspended: boolean, staleAt: number): RegionalProbe {
   const samples: RegionalSample[] = JSON.parse(row.samples)
   const last = samples.at(-1)
-  const status = row.disabled
-    ? 'DISABLED'
-    : suspended
-      ? 'SUSPENDED'
-      : (last?.at ?? row.created_at) < staleAt
-        ? 'STALE'
-        : !last
-          ? 'PENDING'
-          : !last.ok
-            ? 'DOWN'
-            : last.degraded
-              ? 'DEGRADED'
-              : 'UP'
+  let status: RegionalProbe['status']
+  if (row.disabled) status = 'DISABLED'
+  else if (suspended) status = 'SUSPENDED'
+  else if ((last?.at ?? row.created_at) < staleAt) status = 'STALE'
+  else if (!last) status = 'PENDING'
+  else if (!last.ok) status = 'DOWN'
+  else status = last.degraded ? 'DEGRADED' : 'UP'
   return { id: row.id, region: row.region, status, samples }
 }
 
 export function probeRoutes(ctx: Context) {
   const { db, api, providers } = ctx
   const lock = db.dialect === 'postgres' ? ' FOR UPDATE' : ''
-  async function monitor(q: Query, id: string, write = false) {
-    return requireValue(
-      await q.one<MonitorRow>('SELECT * FROM monitors WHERE id=?' + (write ? lock : ''), [id]),
+  async function probeState(q: Query, m: MonitorRow, disabled = 0) {
+    const now = Date.now()
+    const windows = await getMonitorWindows(q, m.id)
+    const suspended = !!(
+      disabled ||
+      m.paused ||
+      !providers.monitors.has(m.provider) ||
+      maintenanceAt(windows, now)
     )
+    return { now, windows, suspended, def: settings(m) }
   }
   async function grant(q: Query, key: string) {
     const hash = digest(key)
@@ -71,37 +72,21 @@ export function probeRoutes(ctx: Context) {
     )
     if (!ref) throw new Problem(401, 'unauthorized')
     // Lock in the same order as a monitor edit, and recheck revocation under lock.
-    const m = await monitor(q, ref.monitor_id, true)
+    const m = await getMonitor(q, ref.monitor_id, lock)
     const probe = await q.one<ProbeRow>('SELECT * FROM monitor_probes WHERE token_hash=?' + lock, [hash])
     if (!probe) throw new Problem(401, 'unauthorized')
-    const now = Date.now()
-    const windows = (await getWindows(q, m.id)).get(m.id) ?? []
-    const suspended = !!(
-      probe.disabled ||
-      m.paused ||
-      !providers.monitors.has(m.provider) ||
-      maintenanceAt(windows, now)
-    )
-    return { m, probe, now, windows, suspended, def: settings(m) }
+    return { m, probe, ...(await probeState(q, m, probe.disabled)) }
   }
   api.route(ctx, 'GET', '/monitors/:id/probes', 'read', ({ params }) =>
     db.tx(async (q) => {
-      const m = await monitor(q, params.id)
-      const now = Date.now()
-      const windows = (await getWindows(q, m.id)).get(m.id) ?? []
-      const suspended = !!(
-        m.paused ||
-        !providers.monitors.has(m.provider) ||
-        maintenanceAt(windows, now)
-      )
-      const { intervalSec, timeoutMs } = settings(m)
+      const m = await getMonitor(q, params.id)
+      const { now, suspended, def } = await probeState(q, m)
+      const staleAt = now - Math.max(60000, def.intervalSec * 3000 + def.timeoutMs)
       const rows = await q.all<ProbeRow>(
         'SELECT id,region,created_at,disabled,samples FROM monitor_probes WHERE monitor_id=? ORDER BY region',
         [m.id],
       )
-      return rows.map((row) =>
-        summary(row, suspended, now - Math.max(60000, intervalSec * 3000 + timeoutMs)),
-      )
+      return rows.map((row) => summary(row, suspended, staleAt))
     }, 'snapshot'),
   )
   api.route(ctx, 'POST', '/monitors/:id/probes', 'admin', async ({ params, body }) => {
@@ -109,7 +94,7 @@ export function probeRoutes(ctx: Context) {
     const key = secret(),
       id = randomUUID()
     await db.tx(async (q) => {
-      const m = await monitor(q, params.id, true)
+      const m = await getMonitor(q, params.id, lock)
       if (!['http', 'tls', 'tcp', 'dns', 'websocket', 'ping'].includes(m.provider))
         throw new Problem(400, 'probe_unsupported')
       const count = await q.one<{ n: number }>(
@@ -143,8 +128,7 @@ export function probeRoutes(ctx: Context) {
       const due = Math.max(probe.next_at, probe.lease_until ?? 0)
       if (due > now) return { waitMs: due - now }
       const lease = randomUUID()
-      const boundary = windows.find((w) => w.startsAt > now)?.startsAt ?? Infinity
-      const until = Math.min(boundary, now + def.timeoutMs + 15000)
+      const until = nextDue(windows, now, now + def.timeoutMs + 15000)
       await q.run('UPDATE monitor_probes SET lease_id=?,lease_until=?,revision=?,next_at=? WHERE id=?', [
         lease,
         until,

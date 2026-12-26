@@ -7,8 +7,7 @@ const defaultTemplatePath = join(here, 'workload.yaml.in')
 
 const HOST_RE =
   /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)+$/
-const NODE_RE = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/
-const SECRET_RE = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/
+const RESOURCE_NAME_RE = /^[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?$/
 const IMAGE_RE = /^[A-Za-z0-9][A-Za-z0-9._/:@-]{2,255}$/
 const REVISION_RE = /^[A-Za-z0-9._-]{4,128}$/
 const PULL_POLICIES = new Set(['Always', 'IfNotPresent', 'Never'])
@@ -28,7 +27,7 @@ function validateHost(name, value) {
 
 export function renderWorkload(env, template = readFileSync(defaultTemplatePath, 'utf8')) {
   const node = requireEnv(env, 'PULSE_NODE')
-  if (!NODE_RE.test(node)) throw new Error('Invalid PULSE_NODE value')
+  if (!RESOURCE_NAME_RE.test(node)) throw new Error('Invalid PULSE_NODE value')
 
   const portRaw = requireEnv(env, 'PULSE_HOST_PORT')
   if (!/^\d+$/.test(portRaw)) throw new Error('Invalid PULSE_HOST_PORT: must be an integer')
@@ -38,9 +37,7 @@ export function renderWorkload(env, template = readFileSync(defaultTemplatePath,
   }
 
   const image = requireEnv(env, 'PULSE_IMAGE')
-  if (!IMAGE_RE.test(image) || /[\s"'$\\]/.test(image)) {
-    throw new Error('Invalid PULSE_IMAGE reference')
-  }
+  if (!IMAGE_RE.test(image)) throw new Error('Invalid PULSE_IMAGE reference')
 
   const pullPolicy = env.PULSE_IMAGE_PULL_POLICY?.trim() || 'IfNotPresent'
   if (!PULL_POLICIES.has(pullPolicy)) {
@@ -57,7 +54,7 @@ export function renderWorkload(env, template = readFileSync(defaultTemplatePath,
   if (/[\r\n"'$\\]/.test(origin)) throw new Error('Invalid PULSE_ORIGIN value')
 
   const pullSecret = env.PULSE_IMAGE_PULL_SECRET?.trim() || ''
-  if (pullSecret && !SECRET_RE.test(pullSecret)) {
+  if (pullSecret && !RESOURCE_NAME_RE.test(pullSecret)) {
     throw new Error('Invalid PULSE_IMAGE_PULL_SECRET name')
   }
 
@@ -71,32 +68,22 @@ export function renderWorkload(env, template = readFileSync(defaultTemplatePath,
     : ''
   const pullSecretsBlock = pullSecret ? `      imagePullSecrets:\n        - name: "${pullSecret}"` : ''
 
-  const replacements = new Map([
-    ['${PULSE_NODE}', node],
-    ['${PULSE_HOST_PORT}', String(port)],
-    ['${PULSE_IMAGE}', image],
-    ['${PULSE_IMAGE_PULL_POLICY}', pullPolicy],
-    ['${PULSE_ORIGIN}', origin],
+  const blocks = new Map([
+    ['${PULSE_POD_ANNOTATIONS_BLOCK}', annotationsBlock],
+    ['${PULSE_IMAGE_PULL_SECRETS_BLOCK}', pullSecretsBlock],
   ])
 
-  const lines = []
-  for (const rawLine of template.split('\n')) {
-    if (rawLine === '${PULSE_POD_ANNOTATIONS_BLOCK}') {
-      if (annotationsBlock) lines.push(annotationsBlock)
-      continue
-    }
-    if (rawLine === '${PULSE_IMAGE_PULL_SECRETS_BLOCK}') {
-      if (pullSecretsBlock) lines.push(pullSecretsBlock)
-      continue
-    }
-    let line = rawLine
-    for (const [token, value] of replacements) {
-      if (line.includes(token)) line = line.replaceAll(token, value)
-    }
-    lines.push(line)
-  }
-
-  const yaml = lines.join('\n')
+  // Omit unused block lines entirely, retaining blank lines from the template.
+  const yaml = template
+    .split('\n')
+    .filter((line) => blocks.get(line) !== '')
+    .map((line) => blocks.get(line) ?? line)
+    .join('\n')
+    .replaceAll('${PULSE_NODE}', node)
+    .replaceAll('${PULSE_HOST_PORT}', String(port))
+    .replaceAll('${PULSE_IMAGE}', image)
+    .replaceAll('${PULSE_IMAGE_PULL_POLICY}', pullPolicy)
+    .replaceAll('${PULSE_ORIGIN}', origin)
   const unresolved = yaml.match(/\$\{[A-Z0-9_]+\}/g)
   if (unresolved) {
     throw new Error(`Unresolved template placeholders: ${[...new Set(unresolved)].join(', ')}`)

@@ -1,18 +1,18 @@
-import { ChangeButton } from './changes'
-import { Flapping } from './flapping'
 import { useState } from 'react'
 import { Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { Activity, Search, LayoutGrid, List, Folder, MonitorCheck } from 'lucide-react'
+import { Activity, LayoutGrid, List, Folder, MonitorCheck } from 'lucide-react'
 import { states, type Monitor } from '@pulse/types'
 import { canKeepData, useData, useUser } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { number, cn } from '../../lib/utils'
-import { Input } from '../../components/ui/input'
-import { Button } from '../../components/ui/button'
+import { SearchBox } from '../../components/ui/input'
 import { Failure, Heading, Loading, Empty, CheckBox } from '../../components/common'
 import { State, Strip, statusInfo } from '../../components/monitor-status'
 import { MonitorActions, BulkActions } from './actions'
+import { ChangeButton } from './changes'
 import { AddMonitor, MonitorEditor } from './editor'
+import { Flapping } from './flapping'
+import { monitorPage, MonitorPager } from './pagination'
 import { MonitorTemplates, useCopyMonitor } from './presets'
 
 function needsAttention(m: Monitor) {
@@ -80,6 +80,7 @@ export function MonitorLink({ monitor: m }: { monitor: Monitor }) {
     <Link
       className="block min-w-0 truncate font-medium underline-offset-4 hover:text-[var(--chart)] hover:underline"
       to={'/monitors/' + m.id}
+      title={m.name}
     >
       {m.name}
     </Link>
@@ -87,7 +88,7 @@ export function MonitorLink({ monitor: m }: { monitor: Monitor }) {
 }
 export function Monitors() {
   const { t, lang, time } = useI18n()
-  const admin = useUser().role !== 'viewer'
+  const canEdit = useUser().role !== 'viewer'
   const { data, error } = useData<Monitor[]>('/monitors', true, 30000)
   const navigate = useNavigate()
   const state = useLocation({
@@ -112,6 +113,7 @@ export function Monitors() {
   const [pageStatus, setPageStatus] = useState(state)
   const [grouped, setGrouped] = useState(false)
   if (!data || !canKeepData(error)) return error ? <Failure error={error} /> : <Loading />
+  const up = data.filter((m) => m.status === 'UP').length
   const q = search.trim().toLowerCase()
   const filtered = !!(state || provider || group || tag || search)
   const matching = data.filter(
@@ -146,14 +148,15 @@ export function Monitors() {
   const tags = [...new Set(data.flatMap((m) => m.tags))].sort()
   const groups = [...new Set(data.map((m) => m.group).filter(Boolean))].sort()
   const providers = [...new Set(data.map((m) => m.provider))].sort()
-  const pageSize = 40
-  const pages = Math.ceil(list.length / pageSize)
-  const current = Math.max(0, Math.min(pages - 1, page))
-  const visible = list.slice(current * pageSize, (current + 1) * pageSize)
+  const { pages, current, visible, range } = monitorPage(list, page)
   const changePage = (next: number) => {
     setAcross(false)
     setPage(next)
     setSelected([])
+  }
+  function changeFilter(set: (value: string) => void, value: string) {
+    changePage(0)
+    set(value)
   }
   function changeStatus(status: string) {
     void navigate({
@@ -171,7 +174,8 @@ export function Monitors() {
     setGroup('')
     setTag('')
   }
-  const selection = (across ? list : visible).filter((m) => selected.includes(m.id))
+  const selectedIds = new Set(selected)
+  const selection = (across ? list : visible).filter((m) => selectedIds.has(m.id))
   const ids = selection.map((m) => m.id)
   // A live update can remove rows without a filter click. A returning row
   // must be selected explicitly again, including during a confirmation.
@@ -192,11 +196,11 @@ export function Monitors() {
     sections.set(key, items)
   }
   const check = (m: Monitor) =>
-    admin ? (
+    canEdit ? (
       <input
         aria-label={t('选择 ', 'Select ') + m.name}
         type="checkbox"
-        checked={selected.includes(m.id)}
+        checked={selectedIds.has(m.id)}
         onChange={(e) =>
           setSelected(e.target.checked ? [...selected, m.id] : selected.filter((id) => id !== m.id))
         }
@@ -211,11 +215,11 @@ export function Monitors() {
       <Heading
         title={t('监控', 'Monitors')}
         description={t(
-          '共 ' + data.length + ' 个服务，' + data.filter((m) => m.status === 'UP').length + ' 个正常',
-          data.filter((m) => m.status === 'UP').length + ' of ' + data.length + ' services up',
+          `共 ${data.length} 个服务，${up} 个正常`,
+          `${up} of ${data.length} ${data.length === 1 ? 'service' : 'services'} up`,
         )}
       >
-        {admin && (
+        {canEdit && (
           <>
             <ChangeButton />
             <MonitorTemplates />
@@ -224,26 +228,19 @@ export function Monitors() {
         )}
       </Heading>
       <Failure error={error} />
-      {duplicate.editor}
-      {admin && editing && <MonitorEditor monitor={editing} onClose={() => setEditing(undefined)} />}
+      {canEdit && duplicate.editor}
+      {canEdit && editing && <MonitorEditor monitor={editing} onClose={() => setEditing(undefined)} />}
       {(!!data.length || filtered) && (
         <>
           <section className="spread">
             <div className="row min-w-0 flex-wrap md:flex-1">
-              <div className="relative min-w-40 flex-1 sm:max-w-xs">
-                <Search className="absolute top-2.5 left-3 text-muted-foreground" size={16} />
-                <Input
-                  type="search"
-                  aria-label={t('搜索监控', 'Search monitors')}
-                  placeholder={t('搜索监控、分组或标签', 'Search monitors, groups or tags')}
-                  className="pl-9"
-                  value={search}
-                  onChange={(e) => {
-                    changePage(0)
-                    setSearch(e.target.value)
-                  }}
-                />
-              </div>
+              <SearchBox
+                className="min-w-40 sm:max-w-xs"
+                label={t('搜索监控', 'Search monitors')}
+                placeholder={t('搜索监控、分组或标签', 'Search monitors, groups or tags')}
+                value={search}
+                set={(value) => changeFilter(setSearch, value)}
+              />
               <select
                 className="control w-auto max-w-full"
                 aria-label={t('状态', 'Status')}
@@ -268,10 +265,7 @@ export function Monitors() {
                   values={providers}
                   value={provider}
                   uppercase
-                  onChange={(value) => {
-                    changePage(0)
-                    setProvider(value)
-                  }}
+                  onChange={(value) => changeFilter(setProvider, value)}
                 />
               )}
               <ValueFilter
@@ -279,30 +273,21 @@ export function Monitors() {
                 all={t('全部分组', 'All groups')}
                 values={groups}
                 value={group}
-                onChange={(value) => {
-                  changePage(0)
-                  setGroup(value)
-                }}
+                onChange={(value) => changeFilter(setGroup, value)}
               />
               <ValueFilter
                 label={t('标签', 'Tag')}
                 all={t('全部标签', 'All tags')}
                 values={tags}
                 value={tag}
-                onChange={(value) => {
-                  changePage(0)
-                  setTag(value)
-                }}
+                onChange={(value) => changeFilter(setTag, value)}
               />
             </div>
             <div className="row flex-wrap">
               <select
                 aria-label={t('排序', 'Sort by')}
                 value={sort}
-                onChange={(e) => {
-                  changePage(0)
-                  setSort(e.target.value)
-                }}
+                onChange={(e) => changeFilter(setSort, e.target.value)}
                 className="control w-auto"
               >
                 <option value="name">{t('名称 A–Z', 'Name A–Z')}</option>
@@ -338,7 +323,10 @@ export function Monitors() {
                   list.length === 1 ? '1 matching service' : list.length + ' matching services',
                 )}
                 {state === 'attention' &&
-                  t(' · 故障、性能下降或最近检测失败', ' · Down, degraded or failing checks')}
+                  t(
+                    ' · 故障、性能下降、抖动或最近检测失败',
+                    ' · Down, degraded, flapping or failing checks',
+                  )}
               </span>
               <button type="button" className="link" onClick={clearFilters}>
                 {t('清空筛选', 'Clear filters')}
@@ -348,37 +336,18 @@ export function Monitors() {
           {pages > 1 && (
             <div className="spread">
               <span className="subtle">
-                {current * pageSize + 1}–{current * pageSize + visible.length} / {list.length}
+                {range}
+                {list.length}
               </span>
-              <div className="row">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={current === 0}
-                  onClick={() => (across ? setPage(current - 1) : changePage(current - 1))}
-                >
-                  {t('上一页', 'Previous')}
-                </Button>
-                <span className="subtle">
-                  {current + 1} / {pages}
-                </span>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={current >= pages - 1}
-                  onClick={() => (across ? setPage(current + 1) : changePage(current + 1))}
-                >
-                  {t('下一页', 'Next')}
-                </Button>
-              </div>
+              <MonitorPager current={current} pages={pages} onChange={across ? setPage : changePage} />
             </div>
           )}
           {!!list.length && (
             <div className="spread">
               <div className="row flex-wrap gap-4">
-                {admin && (
+                {canEdit && (
                   <CheckBox
-                    checked={visible.every((m) => selected.includes(m.id))}
+                    checked={visible.every((m) => selectedIds.has(m.id))}
                     onChange={(v) => {
                       setAcross(false)
                       setSelected(v ? visible.map((m) => m.id) : [])
@@ -388,7 +357,7 @@ export function Monitors() {
                     {visible.length})
                   </CheckBox>
                 )}
-                {admin && pages > 1 && list.length <= 300 && (
+                {canEdit && pages > 1 && list.length <= 300 && (
                   <button
                     type="button"
                     className="link text-xs"
@@ -406,10 +375,9 @@ export function Monitors() {
                   </CheckBox>
                 )}
               </div>
-              {!!ids.length && (
+              {canEdit && !!ids.length && (
                 <BulkActions
                   key={[...ids].sort().join(',')}
-                  ids={ids}
                   monitors={selection}
                   clear={() => {
                     setSelected([])
@@ -478,7 +446,7 @@ export function Monitors() {
                     <th>{t('可用率 · 24 小时', 'Uptime · 24h')}</th>
                     <th>{t('响应时间', 'Latency')}</th>
                     <th className="hidden xl:table-cell">{t('最后检测', 'Last check')}</th>
-                    {admin && <th>{t('操作', 'Actions')}</th>}
+                    {canEdit && <th>{t('操作', 'Actions')}</th>}
                   </tr>
                 </thead>
                 <tbody>
@@ -504,7 +472,7 @@ export function Monitors() {
                       <td className="subtle hidden whitespace-nowrap xl:table-cell">
                         {time(m.checkedAt, true)}
                       </td>
-                      {admin && (
+                      {canEdit && (
                         <td>
                           <MonitorActions monitor={m} onEdit={setEditing} onCopy={duplicate.copy} />
                         </td>

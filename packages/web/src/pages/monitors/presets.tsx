@@ -11,7 +11,7 @@ import { Failure, Field, FormActions, IconButton, Loading, Modal } from '../../c
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { DeleteItem } from '../../components/confirm'
-import { invalidate, request, useData } from '../../lib/api'
+import { canKeepData, invalidate, request, useData } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { MonitorEditor } from './editor'
 
@@ -68,11 +68,18 @@ export function SaveTemplate({ monitor }: { monitor: Monitor }) {
             className="stack"
             onSubmit={(e) => {
               e.preventDefault()
-              save.mutate(String(new FormData(e.currentTarget).get('name')))
+              if (!save.isPending) save.mutate(String(new FormData(e.currentTarget).get('name')))
             }}
           >
             <Field label={t('模板名称', 'Template name')}>
-              <Input name="name" defaultValue={monitor.name} autoFocus required maxLength={120} />
+              <Input
+                name="name"
+                defaultValue={monitor.name}
+                autoFocus
+                required
+                maxLength={120}
+                pattern=".*\S.*"
+              />
             </Field>
             <p className="subtle">
               {t(
@@ -93,7 +100,8 @@ export function MonitorTemplates() {
   const [open, setOpen] = useState(false)
   const [preset, setPreset] = useState<MonitorTemplate>()
   const [deleting, setDeleting] = useState<MonitorTemplate>()
-  const { data, error } = useData<MonitorTemplate[]>(path, open)
+  const { data: cached, error } = useData<MonitorTemplate[]>(path, open)
+  const data = canKeepData(error) ? cached : undefined
   return (
     <>
       <Button variant="outline" onClick={() => setOpen(true)}>
@@ -115,7 +123,9 @@ export function MonitorTemplates() {
           {data?.map((item) => (
             <div className="spread border-b pb-3 last:border-0" key={item.id}>
               <div className="min-w-0">
-                <p className="truncate font-medium">{item.name}</p>
+                <p className="truncate font-medium" title={item.name}>
+                  {item.name}
+                </p>
                 <p className="subtle truncate">
                   {item.provider.toUpperCase()} · {item.intervalSec}s · {t('故障阈值 ', 'Threshold ')}
                   {item.failureThreshold}

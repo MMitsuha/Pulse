@@ -1,11 +1,5 @@
 import type { MonthlyReport, ReportTotals } from '@pulse/types'
-
-function cell(value: string | number | boolean | null) {
-  if (value === null) return ''
-  if (typeof value !== 'string') return String(value)
-  const text = /^\s*[=+@-]/u.test(value) ? "'" + value : value
-  return '"' + text.replaceAll('"', '""') + '"'
-}
+import { csv } from './csv'
 
 export function reportCsv(report: MonthlyReport) {
   const header = [
@@ -27,32 +21,29 @@ export function reportCsv(report: MonthlyReport) {
     'budget_ms',
     'remaining_ms',
   ]
-  const row = (totals: ReportTotals, id: string | null, name: string | null) =>
-    [
-      id === null ? 'overall' : 'service',
-      id,
-      name,
-      report.month,
-      new Date(report.from).toISOString(),
-      new Date(report.to).toISOString(),
-      report.inProgress,
-      report.retentionLimited,
-      report.target,
-      totals.samples,
-      totals.successes,
-      totals.uptime,
-      totals.metTarget,
-      totals.incidents,
-      totals.downtimeMs,
-      totals.budgetMs,
-      totals.remainingMs,
-    ]
-      .map(cell)
-      .join(',')
-  const rows = [
-    header.join(','),
+  const from = new Date(report.from).toISOString()
+  const to = new Date(report.to).toISOString()
+  const row = (totals: ReportTotals, id: string | null, name: string | null) => [
+    id === null ? 'overall' : 'service',
+    id,
+    name,
+    report.month,
+    from,
+    to,
+    report.inProgress,
+    report.retentionLimited,
+    report.target,
+    totals.samples,
+    totals.successes,
+    totals.uptime,
+    totals.metTarget,
+    totals.incidents,
+    totals.downtimeMs,
+    totals.budgetMs,
+    totals.remainingMs,
+  ]
+  return csv(header, [
     row(report.overall, null, null),
     ...report.services.map((service) => row(service, service.monitorId, service.name)),
-  ]
-  return '\ufeff' + rows.join('\r\n') + '\r\n'
+  ])
 }

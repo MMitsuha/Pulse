@@ -36,15 +36,20 @@ function Timeline({ service }: { service: PublicService }) {
   const id = useId()
   const [day, setDay] = useState<number | null>(null)
   const points = service.history
-  const selected = points.find((p) => p.at === day) ?? points.at(-1)!
+  if (!points.length) return null
+  const index = points.findIndex((p) => p.at === day)
+  const current = index === -1 ? points.length - 1 : index
+  const selected = points[current]
   const date = (at: number) =>
     new Date(at).toLocaleDateString(t('zh-CN', 'en-GB'), {
       timeZone: 'UTC',
       month: 'short',
       day: 'numeric',
     })
-  const label = (p: typeof selected) =>
-    date(p.at) + ' · ' + (p.uptime === null ? t('无采样', 'No data') : number(p.uptime, '%', 2))
+  const label =
+    date(selected.at) +
+    ' · ' +
+    (selected.uptime === null ? t('无采样', 'No data') : number(selected.uptime, '%', 2))
   return (
     <div className="mt-3">
       <div className="relative rounded-sm focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
@@ -55,7 +60,9 @@ function Timeline({ service }: { service: PublicService }) {
               style={{ backgroundColor: color(p.uptime) }}
               className={cn(
                 'min-w-0 flex-1 rounded-[3px]',
-                day === p.at && 'ring-1 ring-foreground ring-offset-1 ring-offset-background',
+                day !== null &&
+                  p === selected &&
+                  'ring-1 ring-foreground ring-offset-1 ring-offset-background',
               )}
             />
           ))}
@@ -63,12 +70,12 @@ function Timeline({ service }: { service: PublicService }) {
         <input
           type="range"
           aria-label={service.name + ' · ' + t('每日可用率', 'Daily uptime')}
-          aria-valuetext={label(selected)}
-          aria-describedby={id}
+          aria-valuetext={label}
+          aria-describedby={`${id}-start ${id}-end`}
           className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
           min={0}
           max={points.length - 1}
-          value={points.indexOf(selected)}
+          value={current}
           onFocus={() => setDay(selected.at)}
           onChange={(e) => setDay(points[Number(e.target.value)].at)}
           onPointerMove={(e) => {
@@ -79,13 +86,10 @@ function Timeline({ service }: { service: PublicService }) {
           }}
         />
       </div>
-      <div
-        className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground"
-        id={id}
-      >
-        <span>{date(points[0].at)}</span>
-        <span className="font-medium text-foreground">{label(selected)}</span>
-        <span>{t('今天', 'Today')} · UTC</span>
+      <div className="mt-2 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
+        <span id={id + '-start'}>{date(points[0].at)}</span>
+        <span className="font-medium text-foreground">{label}</span>
+        <span id={id + '-end'}>{t('今天', 'Today')} · UTC</span>
       </div>
     </div>
   )

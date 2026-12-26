@@ -39,8 +39,10 @@ export async function hostStats(mounts: string[] = ['/']): Promise<HostStats> {
     memory: percent(100 * (1 - (value('MemAvailable') || freemem()) / Math.max(1, memoryBytes))),
     disks: [],
   }
-  if (mem)
-    stats.swap = value('SwapTotal') ? percent(100 * (1 - value('SwapFree') / value('SwapTotal'))) : 0
+  if (mem) {
+    const swapTotal = value('SwapTotal')
+    stats.swap = swapTotal ? percent(100 * (1 - value('SwapFree') / swapTotal)) : 0
+  }
   for (const mount of mounts.slice(0, 32)) {
     const s = await statfs(mount).catch(() => null)
     if (s?.blocks)
@@ -94,6 +96,7 @@ export async function units(names: string[], runner = execute) {
     : undefined
   for (const spec of names) {
     const user = spec.startsWith('user:')
+    const scope = user ? 'user' : 'system'
     const unit = spec.replace(/^(user|system):/, '')
     if (!/^[a-zA-Z0-9_][\w.@:-]{0,120}\.(?:service|timer|socket)$/.test(unit))
       throw Error('invalid_unit')
@@ -119,7 +122,7 @@ export async function units(names: string[], runner = execute) {
     const warning = user && linger === false
     const missing = fields.LoadState === 'not-found'
     resources.push({
-      key: 'systemd:' + (user ? 'user:' : 'system:') + unit,
+      key: `systemd:${scope}:${unit}`,
       kind: 'systemd',
       name: unit,
       status: missing || fields.ActiveState !== 'active' ? 'DOWN' : warning ? 'DEGRADED' : 'UP',
@@ -130,7 +133,7 @@ export async function units(names: string[], runner = execute) {
       linger: user ? linger : undefined,
       discover: true,
       detail: [
-        user ? 'user' : 'system',
+        scope,
         missing ? 'not-found' : fields.ActiveState,
         fields.SubState,
         fields.UnitFileState,
@@ -238,8 +241,10 @@ export async function dockerResources(runner = execute, origins: Record<string, 
       path,
     ] = line.split('\t').map((s) => JSON.parse(s))
     const name = String(raw).replace(/^\//, '')
-    const [cpu, memory, traffic] = stats.get(name) ?? []
+    const [cpuUsage, memory, traffic] = stats.get(name) ?? []
     const [rx, tx] = traffic?.split('/') ?? []
+    const startedAt = Date.parse(started)
+    const cpu = parseFloat(cpuUsage)
     const item: Resource = {
       kind: 'docker',
       key: 'docker:' + name,
@@ -258,8 +263,8 @@ export async function dockerResources(runner = execute, origins: Record<string, 
         .join(' · '),
       discover: enabled === 'true',
       intervalSec: interval(every),
-      startedAt: Date.parse(started) > 0 ? Date.parse(started) : undefined,
-      cpu: parseFloat(cpu) >= 0 ? parseFloat(cpu) : undefined,
+      startedAt: startedAt > 0 ? startedAt : undefined,
+      cpu: cpu >= 0 ? cpu : undefined,
       memoryBytes: memory ? bytes(memory.split('/')[0]) : undefined,
       rxBytes: rx ? bytes(rx) : undefined,
       txBytes: tx ? bytes(tx) : undefined,
@@ -270,6 +275,20 @@ export async function dockerResources(runner = execute, origins: Record<string, 
   return resources
 }
 
+export const namespacePattern = /^[a-z0-9][a-z0-9-]{0,62}$/
+
+interface KubeContainerStatus {
+  restartCount: number
+  ready: boolean
+  state?: { waiting?: { reason: string }; terminated?: { reason: string } }
+  lastState?: { terminated?: { reason: string } }
+}
+interface KubeEndpoint {
+  conditions?: { ready?: boolean }
+}
+function isReadyEndpoint(endpoint: KubeEndpoint) {
+  return endpoint.conditions?.ready !== false
+}
 interface KubeObject {
   kind: string
   metadata: {
@@ -297,20 +316,10 @@ interface KubeObject {
     succeeded?: number
     notAfter?: string
     conditions?: { type: string; status: string; reason?: string }[]
-    containerStatuses?: {
-      restartCount: number
-      ready: boolean
-      state?: { waiting?: { reason: string }; terminated?: { reason: string } }
-      lastState?: { terminated?: { reason: string } }
-    }[]
-    initContainerStatuses?: {
-      restartCount: number
-      ready: boolean
-      state?: { waiting?: { reason: string }; terminated?: { reason: string } }
-      lastState?: { terminated?: { reason: string } }
-    }[]
+    containerStatuses?: KubeContainerStatus[]
+    initContainerStatuses?: KubeContainerStatus[]
   }
-  endpoints?: { conditions?: { ready?: boolean } }[]
+  endpoints?: KubeEndpoint[]
 }
 export function kubeResource(obj: KubeObject, now = Date.now()): Resource {
   const { metadata: m, kind, spec: b = {}, status: s = {} } = obj
@@ -354,7 +363,7 @@ export function kubeResource(obj: KubeObject, now = Date.now()): Resource {
     const n = s.availableReplicas ?? s.readyReplicas ?? s.numberReady ?? 0
     report(n >= expected ? 'UP' : n ? 'DEGRADED' : 'DOWN', n + '/' + expected + ' ready')
   } else if (kind === 'EndpointSlice') {
-    const n = obj.endpoints?.filter((e) => e.conditions?.ready !== false).length ?? 0
+    const n = obj.endpoints?.filter(isReadyEndpoint).length ?? 0
     report(n ? 'UP' : 'DOWN', n + ' ready')
   } else if (kind === 'PersistentVolumeClaim')
     report(s.phase === 'Bound' ? 'UP' : 'DEGRADED', s.phase ?? 'Pending')
@@ -381,15 +390,16 @@ export async function kubeResources(
   errors: string[] = [],
   probeHttp = false,
 ) {
-  if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(ns)) throw Error('invalid_namespace')
+  if (!namespacePattern.test(ns)) throw Error('invalid_namespace')
   const objects: KubeObject[] = []
+  const endpointSliceType = 'endpointslices.discovery.k8s.io'
   const types = [
     'pods',
     'deployments',
     'statefulsets',
     'daemonsets',
     'services',
-    'endpointslices.discovery.k8s.io',
+    endpointSliceType,
     'ingresses.networking.k8s.io',
     'ingressroutes.traefik.io',
     'cronjobs',
@@ -398,7 +408,7 @@ export async function kubeResources(
     'certificates.cert-manager.io',
     ...(cluster ? ['nodes'] : []),
   ]
-  const loaded = new Set<string>()
+  let endpointsLoaded = false
   for (const type of types) {
     try {
       const output = await runner('kubectl', [
@@ -412,30 +422,30 @@ export async function kubeResources(
       const list = JSON.parse(output)
       for (const item of list.items ?? [])
         objects.push({ ...item, kind: item.kind ?? list.kind.replace(/List$/, '') })
-      loaded.add(type)
+      if (type === endpointSliceType) endpointsLoaded = true
     } catch {
       errors.push('K8s ' + ns + ' / ' + type)
     }
+  }
+  const readyServices = new Set<string>()
+  for (const slice of objects) {
+    if (slice.kind !== 'EndpointSlice') continue
+    const name = slice.metadata.labels?.['kubernetes.io/service-name']
+    if (name !== undefined && slice.endpoints?.some(isReadyEndpoint)) readyServices.add(name)
   }
   const resources: Resource[] = []
   for (const obj of objects) {
     const item = kubeResource(obj)
     if (obj.kind === 'Service' && obj.spec?.type !== 'ExternalName') {
       const name = obj.metadata.name
-      const ready = objects.some(
-        (o) =>
-          o.kind === 'EndpointSlice' &&
-          o.metadata.labels?.['kubernetes.io/service-name'] === name &&
-          o.endpoints?.some((e) => e.conditions?.ready !== false),
-      )
-      if (!loaded.has('endpointslices.discovery.k8s.io')) item.status = 'PENDING'
+      const ready = readyServices.has(name)
+      if (!endpointsLoaded) item.status = 'PENDING'
       else if (!ready) {
         item.status = 'DOWN'
         item.detail += ' · No ready endpoints'
       }
-      const a = obj.metadata.annotations ?? {},
-        path = a['pulse.ksora.dev/health-path'],
-        port = obj.spec?.ports?.[0]?.port
+      const path = obj.metadata.annotations?.['pulse.ksora.dev/health-path']
+      const port = obj.spec?.ports?.[0]?.port
       if (probeHttp && ready && item.discover && path && port && /^[a-z0-9-]+$/.test(name))
         await checkPath(item, 'http://' + name + '.' + ns + '.svc.cluster.local:' + port, path)
     }
@@ -452,7 +462,7 @@ export async function collect(env: NodeJS.ProcessEnv = process.env): Promise<Age
   const errors: string[] = [],
     resources: Resource[] = []
   const mounts = split(env.PULSE_AGENT_MOUNTS)
-  const host = await hostStats(mounts.length ? mounts : ['/'])
+  const host = await hostStats(mounts.length ? mounts : undefined)
   if (env.PULSE_AGENT_DOCKER === '1')
     try {
       resources.push(...(await dockerResources(execute, JSON.parse(env.PULSE_DOCKER_ORIGINS ?? '{}'))))

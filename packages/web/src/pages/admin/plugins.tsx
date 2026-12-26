@@ -14,7 +14,8 @@ import { fieldDefaults, fieldValues, SchemaForm } from '../../components/schema-
 import { Button } from '../../components/ui/button'
 import { invalidate, request, useData, useUser } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
-import { Refresh, SearchBox, Success, useSubmission } from './common'
+import { SearchBox } from '../../components/ui/input'
+import { Refresh, Success, useSubmission } from './common'
 import { PluginDetails, RuntimeState, usePluginLabels } from './plugin-info'
 
 type Operation = 'enable' | 'disable' | 'reload' | 'configure'
@@ -33,7 +34,7 @@ function ChangePlugin({
 }) {
   const { t } = useI18n()
   const { name } = usePluginLabels()
-  const action = useSubmission()
+  const action = useSubmission(close)
   const editable = operation === 'configure' || operation === 'enable'
   const [values, setValues] = useState<Config>(() =>
     fieldDefaults(
@@ -80,13 +81,10 @@ function ChangePlugin({
       'Stop and restart this plugin with its current configuration. Dependent services may be briefly interrupted.',
     ),
   }[operation]
-  const dismiss = () => {
-    if (!action.pending) close()
-  }
   return (
     <Modal
       title={operation === 'configure' ? t('插件配置', 'Plugin configuration') : label}
-      onClose={dismiss}
+      onClose={action.dismiss}
       wide={editable && fields.length > 1}
     >
       <form
@@ -123,7 +121,7 @@ function ChangePlugin({
         )}
         <Failure error={action.error} />
         <FormActions
-          onClose={dismiss}
+          onClose={action.dismiss}
           pending={action.pending}
           label={label}
           danger={operation === 'disable'}
@@ -137,21 +135,22 @@ function PluginRow({ plugin, open }: { plugin: PluginInfo; open: (selection: Sel
   const { t } = useI18n()
   const { name, kinds } = usePluginLabels()
   const title = name(plugin)
+  const titleId = 'plugin-name-' + plugin.id
   const select = (operation: Selection['operation']) => open({ id: plugin.id, operation })
   return (
     <li
-      aria-labelledby={'plugin-name-' + plugin.id}
+      aria-labelledby={titleId}
       className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-3 px-4 py-4 sm:px-5 md:grid-cols-[minmax(0,1fr)_auto] md:gap-y-1.5 xl:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_auto]"
     >
       <div className="min-w-0">
         <div className="row flex-wrap">
-          <h2 id={'plugin-name-' + plugin.id} className="font-semibold [overflow-wrap:anywhere]">
+          <h2 id={titleId} className="font-semibold [overflow-wrap:anywhere]">
             {title}
           </h2>
           <RuntimeState plugin={plugin} />
         </div>
         <div className="subtle mt-1 flex flex-wrap gap-x-2 text-xs">
-          <span>{kinds[plugin.kind]}</span>
+          <span>{t(...kinds[plugin.kind])}</span>
           <code>{plugin.id}</code>
           <span>v{plugin.version}</span>
         </div>
@@ -173,14 +172,19 @@ function PluginRow({ plugin, open }: { plugin: PluginInfo; open: (selection: Sel
             {t('受保护', 'Protected')}
           </span>
         )}
-        <Button variant="ghost" size="sm" onClick={() => select('logs')}>
+        <Button variant="ghost" size="sm" aria-describedby={titleId} onClick={() => select('logs')}>
           <ScrollText />
           {t('日志', 'Logs')}
         </Button>
         {!plugin.protected && (
           <>
             {plugin.fields.length > 0 && (
-              <Button variant="ghost" size="sm" onClick={() => select('configure')}>
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-describedby={titleId}
+                onClick={() => select('configure')}
+              >
                 <SlidersHorizontal />
                 {t('配置', 'Configure')}
               </Button>
@@ -196,19 +200,11 @@ function PluginRow({ plugin, open }: { plugin: PluginInfo; open: (selection: Sel
             <Button
               variant="outline"
               size="sm"
+              aria-describedby={titleId}
               onClick={() => select(plugin.enabled ? 'disable' : 'enable')}
             >
-              {plugin.enabled ? (
-                <>
-                  <Power />
-                  {t('停用', 'Disable')}
-                </>
-              ) : (
-                <>
-                  <Play />
-                  {t('启用', 'Enable')}
-                </>
-              )}
+              {plugin.enabled ? <Power /> : <Play />}
+              {plugin.enabled ? t('停用', 'Disable') : t('启用', 'Enable')}
             </Button>
           </>
         )}
@@ -262,13 +258,13 @@ function Catalog() {
         <section className="panel min-w-0">
           <div className="stack border-b bg-sidebar/50 p-4 sm:p-5">
             <div className="grid min-w-0 grid-cols-2 gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto]">
-              <div className="col-span-2 min-w-0 sm:col-span-1">
-                <SearchBox
-                  label={t('搜索插件名称、ID 或依赖', 'Search names, IDs or dependencies')}
-                  value={search}
-                  set={setSearch}
-                />
-              </div>
+              <SearchBox
+                className="col-span-2 sm:col-span-1"
+                label={t('搜索插件名称、ID 或依赖', 'Search names, IDs or dependencies')}
+                placeholder={t('搜索插件名称、ID 或依赖', 'Name, ID or dependency')}
+                value={search}
+                set={setSearch}
+              />
               <select
                 className="control"
                 aria-label={t('插件类型', 'Plugin type')}
@@ -278,7 +274,7 @@ function Catalog() {
                 <option value="">{t('全部类型', 'All types')}</option>
                 {Object.entries(kinds).map(([id, label]) => (
                   <option key={id} value={id}>
-                    {label}
+                    {t(...label)}
                   </option>
                 ))}
               </select>
@@ -289,8 +285,8 @@ function Catalog() {
                 onChange={(e) => setStatus(e.target.value)}
               >
                 <option value="">{t('全部插件', 'All plugins')}</option>
-                <option value="ACTIVE">{t('运行中', 'Active')}</option>
-                <option value="DISABLED">{t('已停用', 'Disabled')}</option>
+                <option value="ACTIVE">{state('ACTIVE')}</option>
+                <option value="DISABLED">{state('DISABLED')}</option>
                 <option value="inactive">{t('需要关注', 'Needs attention')}</option>
                 <option value="configurable">{t('可配置', 'Configurable')}</option>
                 <option value="protected">{t('受保护', 'Protected')}</option>

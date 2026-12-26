@@ -1,5 +1,16 @@
 import { createContext, useContext, useLayoutEffect, useState, type ReactNode } from 'react'
-import type { Localized } from '@pulse/types'
+import type { Localized, Role, Severity } from '@pulse/types'
+
+export const roleLabels: Record<Role, Localized> = {
+  viewer: { zh: '只读用户', en: 'Viewer' },
+  operator: { zh: '运维人员', en: 'Operator' },
+  admin: { zh: '管理员', en: 'Admin' },
+}
+export const severityLabels: Record<Severity, Localized> = {
+  Critical: { zh: '严重', en: 'Critical' },
+  Warning: { zh: '警告', en: 'Warning' },
+  Info: { zh: '信息', en: 'Info' },
+}
 
 type Locale = keyof Localized
 type Theme = 'light' | 'dark'

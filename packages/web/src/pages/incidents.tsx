@@ -10,16 +10,15 @@ import {
   Eye,
   Inbox,
   LoaderCircle,
-  Search,
 } from 'lucide-react'
 import { levels, type Incident, type IncidentEntry, type IncidentCounts } from '@pulse/types'
 import { useData, useUser, request, invalidate } from '../lib/api'
 import { downloadFile } from '../lib/download'
-import { useI18n } from '../lib/i18n'
+import { severityLabels, useI18n } from '../lib/i18n'
 import { Heading, Empty, Loading, Failure, Modal, PageTabs } from '../components/common'
 import { Level, messages } from '../components/monitor-status'
 import { Button } from '../components/ui/button'
-import { Input } from '../components/ui/input'
+import { SearchBox } from '../components/ui/input'
 import { IncidentNote } from '../components/incident-note'
 import { useLogPage, LogPager, queryPath } from '../components/log-pager'
 import { Deliveries } from './notifications/deliveries'
@@ -238,18 +237,14 @@ export function IncidentList({ monitorId, recent = false }: { monitorId?: string
             onChange={setState}
           />
           <div className="row flex-wrap">
-            <div className="relative min-w-40 flex-1 sm:max-w-xs">
-              <Search size={16} className="absolute top-2.5 left-3 text-muted-foreground" />
-              <Input
-                type="search"
-                maxLength={120}
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder={t('按服务名称查找', 'Search by service')}
-                aria-label={t('搜索故障', 'Search incidents')}
-                className="pl-9"
-              />
-            </div>
+            <SearchBox
+              className="min-w-40 sm:max-w-xs"
+              label={t('搜索故障', 'Search incidents')}
+              placeholder={t('按服务名称查找', 'Search by service')}
+              maxLength={120}
+              value={search}
+              set={setSearch}
+            />
             <select
               className="control w-auto"
               aria-label={t('故障等级', 'Incident severity')}
@@ -259,13 +254,7 @@ export function IncidentList({ monitorId, recent = false }: { monitorId?: string
               <option value="">{t('全部等级', 'All severities')}</option>
               {levels.map((level) => (
                 <option key={level} value={level}>
-                  {
-                    {
-                      Critical: t('严重', 'Critical'),
-                      Warning: t('警告', 'Warning'),
-                      Info: t('信息', 'Info'),
-                    }[level]
-                  }
+                  {severityLabels[level][lang]}
                 </option>
               ))}
             </select>

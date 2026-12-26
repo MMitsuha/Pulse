@@ -199,33 +199,30 @@ export async function runJourney(
 ) {
   const vars = new Map<string, string>()
   let response = first
-  const steps = plan.steps ?? []
-  for (let i = 0; i <= steps.length; i++) {
-    const stage = i ? steps[i - 1] : plan
-    if (i) {
-      const path = steps[i - 1].path.replace(variable, (_, key) => encodeURIComponent(vars.get(key)!))
+  const stages = [plan, ...(plan.steps ?? [])] as const
+  for (const [index, stage] of stages.entries()) {
+    const step = index + 1
+    if ('path' in stage) {
+      const path = stage.path.replace(variable, (_, key) => encodeURIComponent(vars.get(key)!))
       const url = new URL(path, origin)
       if (url.origin !== origin || url.href.length > 8192)
         return { ok: false, message: 'Step URL rejected' }
-      response = await request(url.href, i + 1)
-      const code = steps[i - 1].status
+      response = await request(url.href, step)
+      const code = stage.status
       if (code ? code !== response.status : response.status < 200 || response.status >= 300)
-        return { ok: false, code: response.status, message: 'Unexpected HTTP status at step ' + (i + 1) }
+        return { ok: false, code: response.status, message: 'Unexpected HTTP status at step ' + step }
     }
     if (stage.assertions !== undefined && !compile(stage.assertions)(response))
-      return { ok: false, code: response.status, message: 'HTTP assertion failed at step ' + (i + 1) }
+      return { ok: false, code: response.status, message: 'HTTP assertion failed at step ' + step }
     for (const [key, path] of Object.entries(stage.capture ?? {})) {
       try {
         const value = read(response.body, path)
-        if (
-          !['number', 'string', 'boolean'].includes(typeof value) ||
-          String(value).length > 512 ||
-          ['.', '..'].includes(String(value))
-        )
-          invalid()
-        vars.set(key, String(value))
+        if (!['number', 'string', 'boolean'].includes(typeof value)) invalid()
+        const text = String(value)
+        if (text.length > 512 || text === '.' || text === '..') invalid()
+        vars.set(key, text)
       } catch {
-        return { ok: false, code: response.status, message: 'Variable missing at step ' + (i + 1) }
+        return { ok: false, code: response.status, message: 'Variable missing at step ' + step }
       }
     }
   }

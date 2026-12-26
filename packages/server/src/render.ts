@@ -71,20 +71,24 @@ const passedChecks = new Set([
   'Heartbeat received',
 ])
 
-function reason(vars: TemplateVars, zh: boolean) {
+function label(value: string, zh: boolean) {
+  return zh ? (zhLabels.get(value) ?? value) : value
+}
+
+function reason(vars: TemplateVars, zh: boolean, degraded: boolean) {
   const details = vars.builtIn
   const raw = (details?.reason ?? vars.message)
     .replace(/\s+/gu, ' ')
     .replace(/\p{Surrogate}/gu, '�')
     .trim()
-  const summary = zh ? (zhLabels.get(raw) ?? raw) : raw
+  const summary = label(raw, zh)
   if (raw === 'Unexpected HTTP status' && details?.code != null)
     return summary + ' (' + details.code + ')'
   if (raw === 'Certificate expires soon' && details?.certificateDays != null) {
     const days = details.certificateDays
     return zh ? `证书即将到期（剩余 ${days} 天）` : `Certificate expires soon (${days}d remaining)`
   }
-  if ((details?.lastStatus ?? vars.status) === 'DEGRADED') {
+  if (degraded) {
     const { latencyMs, responseThresholdMs: limit } = details ?? {}
     if (limit && latencyMs != null && latencyMs > limit)
       return zh
@@ -103,17 +107,17 @@ function utc(value: string) {
 }
 
 function builtIn(vars: TemplateVars) {
-  const zh = vars.builtIn?.language === 'zh'
+  const { builtIn: details, kind, failures: count } = vars
+  const zh = details?.language === 'zh'
   const t = (cn: string, en: string) => (zh ? cn : en)
-  const label = (value: string) => (zh ? (zhLabels.get(value) ?? value) : value)
-  const degraded = (vars.builtIn?.lastStatus ?? vars.status) === 'DEGRADED'
-  const recovered = vars.kind === 'recovery'
-  const closed = recovered || vars.kind === 'resolved'
+  const degraded = (details?.lastStatus ?? vars.status) === 'DEGRADED'
+  const recovered = kind === 'recovery'
+  const closed = recovered || kind === 'resolved'
   const state = degraded ? t('服务降级', 'Service degraded') : t('服务故障', 'Service down')
   const event =
-    vars.kind === 'escalation'
+    kind === 'escalation'
       ? t('升级告警', 'Escalation')
-      : vars.kind === 'reminder'
+      : kind === 'reminder'
         ? t('持续提醒', 'Reminder')
         : t('首次告警', 'Alert')
   const outcome = recovered
@@ -121,30 +125,27 @@ function builtIn(vars: TemplateVars) {
     : t('故障已手动解决，服务恢复情况未经确认', 'Incident manually resolved · Recovery not confirmed')
   const duration = vars['incident.duration']
   const elapsed = zh ? duration.replace('h', ' 小时').replace('m', ' 分').replace('s', ' 秒') : duration
-  const count = vars.failures
   const streak = t(
     `连续${degraded ? '降级' : '失败'} ${count} 次`,
     `${count} consecutive ${degraded ? 'degraded' : 'failed'} check${count === '1' ? '' : 's'}`,
   )
   const lines = [closed ? outcome : event + ' · ' + state]
-  if (vars.builtIn?.flapping) lines.push(t('服务频繁抖动', 'Service flapping'))
-  const cause = reason(vars, zh)
-  if (cause && (!closed || vars.builtIn))
-    lines.push((closed ? t('此前异常', 'Last issue') : t('异常原因', 'Reason')) + ' · ' + cause)
+  const addTime = (name: string, at: string) => lines.push(name + ' · ' + utc(at))
+  if (details?.flapping) lines.push(t('服务频繁抖动', 'Service flapping'))
+  if (!closed || details) {
+    const heading = closed ? t('此前异常', 'Last issue') : t('异常原因', 'Reason')
+    lines.push(heading + ' · ' + reason(vars, zh, degraded))
+  }
   lines.push(t('持续 ', 'Duration ') + elapsed + ' · ' + streak)
-  if (vars.builtIn?.firstFailureAt) {
-    lines.push(t('首次异常', 'First failure') + ' · ' + utc(vars.builtIn.firstFailureAt))
-    lines.push(t('确认故障', 'Detected') + ' · ' + utc(vars['incident.startedAt']))
-  } else lines.push(t('开始时间', 'Started') + ' · ' + utc(vars['incident.startedAt']))
-  if (closed && vars.builtIn?.endedAt)
-    lines.push(
-      (recovered ? t('恢复时间', 'Recovered') : t('解决时间', 'Resolved')) +
-        ' · ' +
-        utc(vars.builtIn.endedAt),
-    )
+  if (details?.firstFailureAt) {
+    addTime(t('首次异常', 'First failure'), details.firstFailureAt)
+    addTime(t('确认故障', 'Detected'), vars['incident.startedAt'])
+  } else addTime(t('开始时间', 'Started'), vars['incident.startedAt'])
+  if (closed && details?.endedAt)
+    addTime(recovered ? t('恢复时间', 'Recovered') : t('解决时间', 'Resolved'), details.endedAt)
   lines.push(t('故障 ID', 'Incident') + ' · ' + vars['incident.id'])
   return {
-    title: '[' + label(vars.severity) + '] ' + vars['monitor.name'] + ' · ' + label(vars.status),
+    title: '[' + label(vars.severity, zh) + '] ' + vars['monitor.name'] + ' · ' + label(vars.status, zh),
     body: lines.join('\n'),
     format: 'text' as const,
   }

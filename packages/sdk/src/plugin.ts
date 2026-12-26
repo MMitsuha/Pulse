@@ -28,29 +28,29 @@ export interface PulsePlugin {
 export function definePlugin(definition: PulsePlugin): PulsePlugin {
   return definition
 }
-export function defineMonitor(provider: MonitorProvider, version = '1.0.0'): PulsePlugin {
+function providerPlugin(
+  kind: 'monitor' | 'notifier',
+  provider: MonitorProvider | NotifierProvider,
+  version: string,
+  apply: PulsePlugin['apply'],
+): PulsePlugin {
   return definePlugin({
-    id: 'monitor-' + provider.id,
+    id: kind + '-' + provider.id,
     name: provider.name,
-    kind: 'monitor',
+    kind,
     version,
     inject: ['providers'],
     fields: [],
-    apply(ctx) {
-      ctx.providers.registerMonitor(ctx, provider)
-    },
+    apply,
+  })
+}
+export function defineMonitor(provider: MonitorProvider, version = '1.0.0'): PulsePlugin {
+  return providerPlugin('monitor', provider, version, (ctx) => {
+    ctx.providers.registerMonitor(ctx, provider)
   })
 }
 export function defineNotifier(provider: NotifierProvider, version = '1.0.0'): PulsePlugin {
-  return definePlugin({
-    id: 'notifier-' + provider.id,
-    name: provider.name,
-    kind: 'notifier',
-    version,
-    inject: ['providers'],
-    fields: [],
-    apply(ctx) {
-      ctx.providers.registerNotifier(ctx, provider)
-    },
+  return providerPlugin('notifier', provider, version, (ctx) => {
+    ctx.providers.registerNotifier(ctx, provider)
   })
 }

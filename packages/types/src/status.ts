@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Status } from './monitor'
+import { isDatabaseText } from './validation'
 
 export const statusHistoryDays = 30
 export const statusLogoBytes = 128 * 1024
@@ -42,8 +43,7 @@ const noticeSchema = z
 
 export const statusPageSchema = z.object({
   slug: statusSlugSchema,
-  // Both database drivers must be able to round-trip the title as UTF-8 text.
-  title: label.refine((value) => !value.includes('\0') && !/\p{Surrogate}/u.test(value)),
+  title: label.refine(isDatabaseText),
   description: z.string().trim().max(500).default(''),
   published: z.boolean().default(false),
   themeColor: z

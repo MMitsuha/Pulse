@@ -80,6 +80,7 @@ export async function insert(q: Query, job: Omit<Enqueue, 'message' | 'source'>,
     'SELECT name,provider FROM notification_channels WHERE id=?',
     [job.channelId],
   )
+  const dueAt = job.at + (job.group?.seconds ?? 0) * 1000
   const created = await q.run(
     `INSERT INTO deliveries(id,dedup_key,group_key,channel_id,channel_name,kind,status,payload,fallback_id,attempts,max_attempts,created_at,due_at,parent_id,not_before)
   VALUES(?,?,?,?,?,?,'pending',?,?,0,?,?,?,?,?) ON CONFLICT(dedup_key) DO NOTHING`,
@@ -94,9 +95,9 @@ export async function insert(q: Query, job: Omit<Enqueue, 'message' | 'source'>,
       job.fallbackId ?? null,
       job.maxAttempts,
       job.at,
-      job.at + (job.group?.seconds ?? 0) * 1000,
+      dueAt,
       job.parentId ?? null,
-      job.at + (job.group?.seconds ?? 0) * 1000,
+      dueAt,
     ],
   )
   if (!created)
@@ -123,8 +124,9 @@ export async function addSource(q: Query, id: string, source: MessageSource) {
 export function createOutbox(db: Database, vault: Vault): Outbox {
   return {
     async enqueue(q, job) {
-      const part: Part = { source: job.source, message: job.message, kind: job.kind }
-      if (job.group && job.source) {
+      const { source, message, kind } = job
+      const part: Part = { source, message, kind }
+      if (job.group && source) {
         // Stateful Telegram messages belong to one incident. Keep their
         // grouping delay but don't merge independent edit targets.
         const tg = await q.one<{ config: string }>(
@@ -146,22 +148,25 @@ export function createOutbox(db: Database, vault: Vault): Outbox {
         )
         if (row) {
           const parts: Part[] = JSON.parse(row.payload)
-          if (parts.some((p) => p.source?.batchId === job.source?.batchId)) return row.id
+          if (parts.some((p) => p.source?.batchId === source.batchId)) return row.id
           // Channels cannot change providers. Do not mix pre-upgrade payloads
           // lacking this snapshot with new notifications.
           const provider = parts[0]?.provider
-          if (!provider) return insert(q, job, [part])
+          if (
+            !provider ||
+            parts.length >= 20 ||
+            parts.some((p) => p.source?.incidentId === source.incidentId)
+          )
+            return insert(q, job, [part])
           const next = [...parts, { ...part, provider }]
           const summary = summarize(next)
           if (
-            !parts.some((p) => p.source?.incidentId === job.source?.incidentId) &&
-            next.length <= 20 &&
             summary.body.length <= 1800 &&
             // A grouped alert can go to a byte-limited plain text fallback channel.
             Buffer.byteLength(summary.title + '\n' + summary.body) <= 2048
           ) {
             await q.run('UPDATE deliveries SET payload=? WHERE id=?', [JSON.stringify(next), row.id])
-            await addSource(q, row.id, job.source)
+            await addSource(q, row.id, source)
             return row.id
           }
         }

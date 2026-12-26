@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { levels, type Status, type Severity } from './monitor'
 import type { Config } from './extensions'
+import { clearSecrets, isDatabaseText, offsetMin, providerConfig, providerId } from './validation'
 
 export const incidentStates = ['open', 'acknowledged', 'resolved'] as const
 export interface Incident {
@@ -28,12 +29,7 @@ export interface Incident {
 }
 export type IncidentCounts = Record<Incident['status'], number>
 export const incidentNoteSchema = z.object({
-  text: z
-    .string()
-    .trim()
-    .min(1)
-    .max(2000)
-    .refine((value) => !value.includes('\0') && !/\p{Surrogate}/u.test(value)),
+  text: z.string().trim().min(1).max(2000).refine(isDatabaseText),
 })
 export interface IncidentEntry {
   author?: string | null
@@ -65,7 +61,7 @@ export const policySchema = z
     groupSec: seconds.max(3600).default(0),
     silenceUntil: z.number().int().min(0).max(8640000000000000).nullable().default(null),
     quiet: z
-      .object({ start: hm, end: hm, offsetMin: z.number().int().min(-720).max(840) })
+      .object({ start: hm, end: hm, offsetMin })
       .refine((v) => v.start !== v.end)
       .nullable()
       .default(null),
@@ -118,10 +114,10 @@ export interface ChannelNetworkView {
 }
 export const channelSchema = z.object({
   name,
-  provider: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
+  provider: providerId,
   enabled: z.boolean().default(true),
-  config: z.record(z.string(), z.unknown()).default({}),
-  clearSecrets: z.array(z.string().max(64)).max(30).default([]),
+  config: providerConfig,
+  clearSecrets,
   network: channelNetworkSchema.optional(),
 })
 export interface NotificationChannel {

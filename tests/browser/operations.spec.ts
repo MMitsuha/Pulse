@@ -6,6 +6,40 @@ test.beforeEach(async ({ page, pulse }) => {
   await pulse.app.configure('scheduler', { enabled: false })
   await page.request.post(pulse.base + '/api/login', { data: credentials })
 })
+test('topology labels fit their nodes and zooming out removes horizontal scrolling', async ({
+  page,
+  pulse,
+}, info) => {
+  const name = '上海区域支付网关可用性及订单队列积压延迟监控'
+  const upstream = await pulse.api<MonitorSaved>('/monitors', 'POST', {
+    name,
+    group: 'WWWWWWWWWWWWWWWWWWWWWWW',
+    provider: 'heartbeat',
+  })
+  await pulse.api('/monitors', 'POST', {
+    name: 'Checkout API',
+    provider: 'heartbeat',
+    dependsOn: [upstream.id],
+  })
+  await page.setViewportSize({ width: 375, height: 740 })
+  await page.goto(pulse.base + '/topology')
+  const node = page.getByRole('button', { name, exact: true })
+  await expect(node).toBeVisible()
+  await page.screenshot({ path: info.outputPath('topology-labels.png'), animations: 'disabled' })
+  const overflow = await node.evaluate((el) => {
+    const right = el.querySelector('rect')!.getBoundingClientRect().right
+    return Math.max(
+      ...Array.from(el.querySelectorAll('text'), (t) => t.getBoundingClientRect().right - right),
+    )
+  })
+  expect(overflow).toBeLessThanOrEqual(-8)
+  await node.press('Enter')
+  await expect(page.getByRole('link', { name })).toBeVisible()
+  await page.getByRole('slider', { name: '缩放' }).press('Home')
+  const panel = page.locator('main .panel').filter({ has: node })
+  expect(await panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
+})
+
 test('plan and apply YAML, edit across pages, and show dependency impact', async ({
   page,
   pulse,

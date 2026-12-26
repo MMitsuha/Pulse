@@ -17,26 +17,19 @@ export function CheckHistory({ monitorId }: { monitorId: string }) {
   const [outcome, setOutcome] = useState('')
   const [range, setRange] = useState('')
   const base = '/monitors/' + monitorId + '/results'
+  const filters = { range, outcome }
   const { rows, error, pager } = useLogPage<Sample>(
-    queryPath(base, { range, outcome }),
+    queryPath(base, filters),
     (sample) => sample.at,
     30000,
   )
   const download = useMutation({
     async mutationFn() {
-      const matches = await request<Sample[]>(
-        queryPath(base, { range, outcome, limit: String(maxExport) }),
-      )
+      const matches = await request<Sample[]>(queryPath(base, { ...filters, limit: String(maxExport) }))
       const csv = checksCsv(matches)
       downloadFile(
         new Blob([csv], { type: 'text/csv;charset=utf-8' }),
-        'pulse-checks-' +
-          monitorId +
-          '-' +
-          (outcome || 'all') +
-          '-' +
-          new Date().toISOString().slice(0, 10) +
-          '.csv',
+        `pulse-checks-${monitorId}-${outcome || 'all'}-${new Date().toISOString().slice(0, 10)}.csv`,
       )
       return matches.length
     },
@@ -81,7 +74,7 @@ export function CheckHistory({ monitorId }: { monitorId: string }) {
             <span className="subtle" role="status">
               {t(
                 '已导出' + (download.data === maxExport ? '最近' : '') + ' ' + download.data + ' 条',
-                'Exported ' + (download.data === maxExport ? 'latest ' : '') + download.data + ' checks',
+                `Exported ${download.data === maxExport ? 'latest ' : ''}${download.data} ${download.data === 1 ? 'check' : 'checks'}`,
               )}
             </span>
           )}
@@ -103,7 +96,7 @@ export function CheckHistory({ monitorId }: { monitorId: string }) {
           <Failure error={download.error ?? error} />
         </div>
       )}
-      {(rows || !error) && <Checks data={rows} />}
+      {(rows || !error) && <Checks data={rows} filtered={!!(range || outcome)} />}
       {(pager.hasNext || pager.page > 1) && (
         <div className="border-t px-4 py-3 sm:px-5">
           <LogPager pager={pager} />

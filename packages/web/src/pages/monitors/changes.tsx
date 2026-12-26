@@ -5,12 +5,20 @@ import type { Monitor, NotificationPolicy } from '@pulse/types'
 import { request, invalidate, useData } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 import { downloadFile } from '../../lib/download'
+import { parseTags } from '../../lib/utils'
 import { CheckBox, CopyValue, Field, Modal, Failure } from '../../components/common'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { DependencyFields } from './dependencies'
+import { CheckNumber, SeverityOptions } from './settings'
 
-type Change = { name: string; action: string; fields: Record<string, unknown> }
+type Draft =
+  { ids: string[]; patch: Record<string, unknown> } | { yaml: string; revision?: FormDataEntryValue }
+type Change = {
+  name: string
+  action: 'create' | 'update' | 'unchanged'
+  fields: Record<string, unknown>
+}
 type Plan = {
   fingerprint: string
   changes: Change[]
@@ -68,8 +76,7 @@ function ChangeDialog({
   const [parents, setParents] = useState<string[]>([])
   const [replace, setReplace] = useState(false)
   const [yaml, setYaml] = useState('')
-  const [payload, setPayload] = useState<object>()
-  const [complete, setComplete] = useState(false)
+  const ids = monitors?.map((m) => m.id)
   const download = useMutation({
     mutationFn: async () => {
       const result = await request<{ yaml: string }>('/monitors/export')
@@ -77,16 +84,19 @@ function ChangeDialog({
     },
   })
   const change = useMutation({
-    mutationFn: ({ data, apply }: { data: object; apply: boolean }) =>
-      request<Plan>('/monitors/' + (apply ? 'apply' : 'plan'), 'POST', data),
-    onSuccess: async (_, v) => {
-      if (v.apply) {
-        setComplete(true)
-        await invalidate('/monitors', '/overview', '/incidents', '/audit')
-      }
+    mutationFn: async ({ draft, fingerprint }: { draft: Draft; fingerprint?: string }) => {
+      const applied = fingerprint !== undefined
+      const result = await request<Plan>(
+        applied ? '/monitors/apply' : '/monitors/plan',
+        'POST',
+        applied ? { ...draft, fingerprint, authorized: true } : draft,
+      )
+      if (applied) await invalidate('/monitors', '/overview', '/incidents', '/audit')
+      return { ...result, draft, applied }
     },
   })
   const plan = change.data
+  const complete = plan?.applied
   const dismiss = () => {
     if (!change.isPending) {
       close()
@@ -94,26 +104,35 @@ function ChangeDialog({
     }
   }
   const numeric = [
-    ['intervalSec', t('检测间隔 (s)', 'Interval (s)'), 5, 86400],
-    ['timeoutMs', t('超时 (ms)', 'Timeout (ms)'), 100, 60000],
-    ['retries', t('重试次数', 'Retries'), 0, 5],
-    ['failureThreshold', t('故障阈值', 'Failure threshold'), 1, 100],
-    ['responseThresholdMs', t('降级阈值 (ms)', 'Latency threshold (ms)'), 0, 300000],
+    ['intervalSec', t('检测间隔 (s)', 'Interval (s)')],
+    ['timeoutMs', t('超时 (ms)', 'Timeout (ms)')],
+    ['retries', t('重试次数', 'Retries')],
+    ['failureThreshold', t('故障阈值', 'Failure threshold')],
+    ['responseThresholdMs', t('降级阈值 (ms)', 'Latency threshold (ms)')],
   ] as const
+  const actions = {
+    create: t('新建', 'Create'),
+    update: t('更新', 'Update'),
+    unchanged: t('无变更', 'Unchanged'),
+  }
   const labels: Record<string, string> = {
-    ...Object.fromEntries(numeric.map(([key, label]) => [key, label])),
+    ...Object.fromEntries(numeric),
+    name: t('名称', 'Name'),
+    provider: t('监控类型', 'Monitor type'),
     group: t('分组', 'Group'),
     tags: t('标签', 'Tags'),
     severity: t('等级', 'Severity'),
     policyId: t('策略', 'Policy'),
     dependsOn: t('上游', 'Dependencies'),
     config: t('目标设置', 'Target settings'),
+    windows: t('维护窗口', 'Maintenance windows'),
+    flap: t('抖动检测', 'Flapping detection'),
+    allowPrivate: t('允许内网地址', 'Allow private addresses'),
+    allowReserved: t('允许保留地址', 'Allow reserved addresses'),
   }
-  const reset = () => {
-    change.reset()
-    setPayload(undefined)
-  }
+  const reset = change.reset
   const rate = monitors?.reduce((a, m) => a + 60 / m.intervalSec, 0)
+  const interval = plan && 'patch' in plan.draft ? plan.draft.patch.intervalSec : undefined
   return (
     <Modal title={title} wide onClose={dismiss}>
       <form
@@ -122,52 +141,37 @@ function ChangeDialog({
           e.preventDefault()
           if (change.isPending || complete) return
           const f = new FormData(e.currentTarget)
+          if (!ids) {
+            change.mutate({ draft: { yaml, revision: f.get('revision') || undefined } })
+            return
+          }
           const patch: Record<string, unknown> = {}
           for (const [k] of numeric) if (f.get(k)) patch[k] = Number(f.get(k))
-          for (const k of ['addTags', 'removeTags'])
-            if (f.get(k))
-              patch[k] = String(f.get(k))
-                .split(/[,，]/)
-                .map((s) => s.trim())
-                .filter(Boolean)
+          for (const k of ['addTags', 'removeTags']) if (f.get(k)) patch[k] = parseTags(f.get(k))
           if (group) patch.group = f.get('group')
           if (replace) patch.dependsOn = parents
           if (f.get('severity')) patch.severity = f.get('severity')
           if (f.get('policyId')) patch.policyId = f.get('policyId') === 'none' ? null : f.get('policyId')
-          const data = monitors
-            ? { ids: monitors.map((m) => m.id), patch }
-            : { yaml, revision: f.get('revision') || undefined }
-          setPayload(data)
-          change.mutate({ data, apply: false })
+          change.mutate({ draft: { ids, patch } })
         }}
       >
         <fieldset disabled={change.isPending || complete} className="stack" onChange={reset}>
-          {monitors ? (
+          {ids ? (
             <>
               <p className="subtle">
                 {t(
-                  '已选 ' + monitors.length + ' 项。留空的设置保持不变。',
-                  monitors.length + ' selected. Blank fields keep existing settings.',
+                  '已选 ' + ids.length + ' 项。留空的设置保持不变。',
+                  ids.length + ' selected. Blank fields keep existing settings.',
                 )}
               </p>
               <div className="grid-fields">
-                {numeric.map(([key, label, min, max]) => (
-                  <Field label={label} key={key}>
-                    <Input
-                      name={key}
-                      type="number"
-                      min={min}
-                      max={max}
-                      placeholder={t('保持不变', 'No change')}
-                    />
-                  </Field>
+                {numeric.map(([key, label]) => (
+                  <CheckNumber key={key} name={key} label={label} />
                 ))}
                 <Field label={t('等级', 'Severity')}>
                   <select name="severity" className="control">
                     <option value="">{t('保持不变', 'No change')}</option>
-                    {['Critical', 'Warning', 'Info'].map((x) => (
-                      <option key={x}>{x}</option>
-                    ))}
+                    <SeverityOptions />
                   </select>
                 </Field>
                 <Field label={t('添加标签', 'Add tags')}>
@@ -206,6 +210,7 @@ function ChangeDialog({
               </CheckBox>
               {replace && (
                 <DependencyFields
+                  ids={ids}
                   value={parents}
                   onChange={(x) => {
                     reset()
@@ -217,7 +222,12 @@ function ChangeDialog({
           ) : (
             <>
               <div className="spread">
-                <Button type="button" variant="outline" onClick={() => download.mutate()}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={download.isPending}
+                  onClick={() => download.mutate()}
+                >
                   {t('导出脱敏配置', 'Export redacted YAML')}
                 </Button>
                 <Button
@@ -239,6 +249,7 @@ function ChangeDialog({
               </p>
               <input
                 type="file"
+                className="max-w-full"
                 accept=".yml,.yaml,.json"
                 aria-label={t('导入配置文件', 'Import file')}
                 onChange={async (e) => {
@@ -267,29 +278,20 @@ function ChangeDialog({
         <Failure error={change.error ?? download.error} />
         {plan && (
           <section className="stack rounded-lg border p-3">
-            <h3 className="font-medium">
+            <h3 className="font-medium" aria-live="polite">
               {complete ? t('已应用', 'Applied') : t('预览变更', 'Review changes')} · {plan.affected} /{' '}
               {plan.changes.length}
             </h3>
             {rate !== undefined && monitors && (
               <p className="subtle">
                 {t('预计每分钟检测次数', 'Estimated checks per minute')} {rate.toFixed(1)} →{' '}
-                {monitors
-                  .reduce(
-                    (a, m) =>
-                      a +
-                      60 /
-                        ((payload as { patch?: { intervalSec?: number } } | undefined)?.patch
-                          ?.intervalSec ?? m.intervalSec),
-                    0,
-                  )
-                  .toFixed(1)}
+                {(typeof interval === 'number' ? (60 * monitors.length) / interval : rate).toFixed(1)}
               </p>
             )}
             <div className="max-h-64 divide-y overflow-auto">
               {plan.changes.map((c, i) => (
                 <div key={i} className="py-2 text-xs break-all">
-                  <b>{c.name}</b> · {c.action}
+                  <b>{c.name}</b> · {actions[c.action]}
                   {Object.entries(c.fields).map(([key, v]) => (
                     <p key={key}>
                       {labels[key] ?? key} ·{' '}
@@ -310,7 +312,7 @@ function ChangeDialog({
           </section>
         )}
         <div className="row flex-wrap justify-end">
-          <Button type="button" variant="outline" onClick={dismiss}>
+          <Button type="button" variant="outline" disabled={change.isPending} onClick={dismiss}>
             {complete ? t('完成', 'Done') : t('取消', 'Cancel')}
           </Button>
           {!complete && (
@@ -322,12 +324,7 @@ function ChangeDialog({
             <Button
               type="button"
               disabled={change.isPending}
-              onClick={() =>
-                change.mutate({
-                  data: { ...payload, fingerprint: plan.fingerprint, authorized: true },
-                  apply: true,
-                })
-              }
+              onClick={() => change.mutate({ draft: plan.draft, fingerprint: plan.fingerprint })}
             >
               {t('确认授权并应用', 'Authorize and apply')}
             </Button>

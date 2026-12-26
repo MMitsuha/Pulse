@@ -2,40 +2,27 @@ import { X } from 'lucide-react'
 import type { Monitor } from '@pulse/types'
 import { Failure, Field, IconButton } from '../../components/common'
 import { State } from '../../components/monitor-status'
-import { useData } from '../../lib/api'
+import { canKeepData, useData } from '../../lib/api'
+import { downstream, downstreamIndex } from '../../lib/dependencies'
 import { useI18n } from '../../lib/i18n'
 
-/** Any downstream, even an indirect one, would introduce a cycle. */
-function downstream(monitors: Monitor[], id?: string) {
-  const blocked = new Set<string>()
-  if (!id) return blocked
-  const children = new Map<string, string[]>()
-  for (const monitor of monitors) {
-    for (const parent of monitor.dependsOn ?? []) {
-      const list = children.get(parent) ?? []
-      list.push(monitor.id)
-      children.set(parent, list)
-    }
-  }
-  blocked.add(id)
-  for (const parent of blocked) for (const child of children.get(parent) ?? []) blocked.add(child)
-  return blocked
-}
-
 export function DependencyFields({
-  id,
+  ids,
   value,
   onChange,
 }: {
-  id?: string
+  ids: string[]
   value: string[]
   onChange: (ids: string[]) => void
 }) {
   const { t } = useI18n()
-  const { data, error } = useData<Monitor[]>('/monitors')
+  const query = useData<Monitor[]>('/monitors')
+  const data = canKeepData(query.error) ? query.data : undefined
   const monitors = data ?? []
-  const blocked = downstream(monitors, id)
-  const options = monitors.filter((m) => m.id !== id && !value.includes(m.id))
+  // Direct and indirect downstreams would introduce a cycle.
+  const blocked = ids.length ? downstream(downstreamIndex(monitors), ids) : new Set<string>()
+  const excluded = new Set([...ids, ...value])
+  const options = monitors.filter((m) => !excluded.has(m.id))
   const full = value.length >= 20
   const byId = new Map(monitors.map((m) => [m.id, m]))
   const counts = new Map<string, number>()
@@ -62,7 +49,9 @@ export function DependencyFields({
         >
           <option value="" disabled>
             {!data
-              ? t('加载中', 'Loading')
+              ? query.error
+                ? t('无法加载监控', 'Unable to load monitors')
+                : t('加载中', 'Loading')
               : full
                 ? t('已达到 20 个上游监控的上限', 'Limit of 20 upstream monitors reached')
                 : !options.length
@@ -76,7 +65,7 @@ export function DependencyFields({
           ))}
         </select>
       </Field>
-      <Failure error={error} />
+      <Failure error={query.error} />
       {value.map((parent) => {
         const monitor = byId.get(parent)
         const name = monitor ? label(monitor) : parent

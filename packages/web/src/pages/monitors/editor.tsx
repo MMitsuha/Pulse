@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { CalendarClock, Plus, Trash2 } from 'lucide-react'
-import { maintenanceLimit, maxCheckTimeoutMs } from '@pulse/types'
+import { maintenanceLimit } from '@pulse/types'
 import type {
   Monitor,
   MonitorSaved,
@@ -14,7 +14,7 @@ import type {
 import { useI18n } from '../../lib/i18n'
 import { ApiError, request, invalidate, useProviders, useData, useUser } from '../../lib/api'
 import { ReservedAddresses, hasAddressAccess } from '../../components/reserved-addresses'
-import { localDate } from '../../lib/utils'
+import { localDate, parseTags } from '../../lib/utils'
 import {
   Field,
   Modal,
@@ -29,6 +29,7 @@ import { Button } from '../../components/ui/button'
 import { SchemaForm, fieldDefaults, fieldValues } from '../../components/schema-form'
 import { FlapFields } from './flapping'
 import { DependencyFields } from './dependencies'
+import { CheckNumber, SeverityOptions } from './settings'
 
 export function PushKey({ secret, onClose }: { secret: string; onClose: () => void }) {
   const { t } = useI18n()
@@ -114,11 +115,13 @@ function MaintenanceFields({
             <Input
               aria-label={t('维护名称', 'Maintenance title')}
               required
+              maxLength={120}
+              pattern=".*\S.*"
               value={w.title}
               onChange={(e) => update(i, { title: e.target.value })}
             />
             <IconButton
-              label={t('删除时段', 'Remove window')}
+              label={t('删除时段', 'Remove window') + ' ' + (i + 1)}
               onClick={() => set(windows.filter((_, j) => j !== i))}
             >
               <Trash2 />
@@ -206,10 +209,7 @@ function Editor({ providers, monitor, preset, onClose }: EditorProps & { provide
         config: fieldValues(provider.fields, config),
         clearSecrets: clear,
         group: String(form.get('group') ?? ''),
-        tags: String(form.get('tags') ?? '')
-          .split(/[,，]/)
-          .map((s) => s.trim())
-          .filter(Boolean),
+        tags: parseTags(form.get('tags')),
         intervalSec: Number(form.get('intervalSec')),
         timeoutMs: Number(form.get('timeoutMs') ?? 10000),
         retries: Number(form.get('retries') ?? 0),
@@ -267,6 +267,7 @@ function Editor({ providers, monitor, preset, onClose }: EditorProps & { provide
               <Input
                 name="name"
                 required
+                pattern=".*\S.*"
                 placeholder={t('订单 API', 'Orders API')}
                 defaultValue={defaults?.name}
                 maxLength={120}
@@ -317,58 +318,33 @@ function Editor({ providers, monitor, preset, onClose }: EditorProps & { provide
           <section className="stack gap-3 border-t pt-4">
             <h3 className="font-semibold">{t('检测设置', 'Check settings')}</h3>
             <div className="grid-fields">
-              <Field label={t('检查间隔（秒）', 'Interval (s)')}>
-                <Input
-                  name="intervalSec"
-                  type="number"
-                  min={5}
-                  max={86400}
-                  required
-                  defaultValue={defaults?.intervalSec ?? 60}
-                />
-              </Field>
-              <Field label={t('故障阈值（连续失败次数）', 'Failure threshold (checks)')}>
-                <Input
-                  name="failureThreshold"
-                  type="number"
-                  min={1}
-                  max={100}
-                  required
-                  defaultValue={defaults?.failureThreshold ?? 2}
-                />
-              </Field>
+              <CheckNumber
+                name="intervalSec"
+                label={t('检查间隔（秒）', 'Interval (s)')}
+                defaultValue={defaults?.intervalSec ?? 60}
+              />
+              <CheckNumber
+                name="failureThreshold"
+                label={t('故障阈值（连续失败次数）', 'Failure threshold (checks)')}
+                defaultValue={defaults?.failureThreshold ?? 2}
+              />
               {!provider.push && (
                 <>
-                  <Field label={t('请求超时（毫秒）', 'Timeout (ms)')}>
-                    <Input
-                      name="timeoutMs"
-                      type="number"
-                      min={100}
-                      max={maxCheckTimeoutMs}
-                      required
-                      defaultValue={defaults?.timeoutMs ?? 10000}
-                    />
-                  </Field>
-                  <Field label={t('失败重试次数', 'Retries per check')}>
-                    <Input
-                      name="retries"
-                      type="number"
-                      min={0}
-                      max={5}
-                      required
-                      defaultValue={defaults?.retries ?? 1}
-                    />
-                  </Field>
-                  <Field label={t('性能下降阈值（毫秒，0 为关闭）', 'Degraded after (ms, 0 disables)')}>
-                    <Input
-                      name="responseThresholdMs"
-                      type="number"
-                      min={0}
-                      max={300000}
-                      required
-                      defaultValue={defaults?.responseThresholdMs ?? 0}
-                    />
-                  </Field>
+                  <CheckNumber
+                    name="timeoutMs"
+                    label={t('请求超时（毫秒）', 'Timeout (ms)')}
+                    defaultValue={defaults?.timeoutMs ?? 10000}
+                  />
+                  <CheckNumber
+                    name="retries"
+                    label={t('失败重试次数', 'Retries per check')}
+                    defaultValue={defaults?.retries ?? 1}
+                  />
+                  <CheckNumber
+                    name="responseThresholdMs"
+                    label={t('性能下降阈值（毫秒，0 为关闭）', 'Degraded after (ms, 0 disables)')}
+                    defaultValue={defaults?.responseThresholdMs ?? 0}
+                  />
                 </>
               )}
               <Field label={t('告警等级', 'Severity')}>
@@ -377,9 +353,7 @@ function Editor({ providers, monitor, preset, onClose }: EditorProps & { provide
                   className="control"
                   defaultValue={defaults?.severity ?? 'Critical'}
                 >
-                  <option value="Critical">{t('严重', 'Critical')}</option>
-                  <option value="Warning">{t('警告', 'Warning')}</option>
-                  <option value="Info">{t('信息', 'Info')}</option>
+                  <SeverityOptions />
                 </select>
               </Field>
               {!!policies.data?.length && (
@@ -414,7 +388,11 @@ function Editor({ providers, monitor, preset, onClose }: EditorProps & { provide
             </div>
           </section>
           <FlapFields value={flap} onChange={setFlap} />
-          <DependencyFields id={monitor?.id} value={dependsOn} onChange={setDependsOn} />
+          <DependencyFields
+            ids={monitor ? [monitor.id] : []}
+            value={dependsOn}
+            onChange={setDependsOn}
+          />
           <MaintenanceFields windows={windows} set={setWindows} />
         </div>
         {mutation.error && (

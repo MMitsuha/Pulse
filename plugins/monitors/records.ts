@@ -5,6 +5,7 @@ import type { Config, Monitor, MonitorSettings, Maintenance, Status, Sample } fr
 import {
   isSensitive,
   publicConfig,
+  requireValue,
   type Metrics,
   type Database,
   type Query,
@@ -42,6 +43,9 @@ interface WindowRow {
   ends_at: number
   title: string
 }
+export async function getMonitor(q: Query, id: string, lock: '' | ' FOR UPDATE' = '') {
+  return requireValue(await q.one<MonitorRow>('SELECT * FROM monitors WHERE id=?' + lock, [id]))
+}
 export function settings(row: MonitorRow): MonitorSettings {
   const definition = JSON.parse(row.definition) as MonitorSettings
   return {
@@ -77,6 +81,9 @@ export async function getWindows(q: Query, id?: string) {
     groups.set(w.monitor_id, list)
   }
   return groups
+}
+export async function getMonitorWindows(q: Query, id: string) {
+  return (await getWindows(q, id)).get(id) ?? []
 }
 export async function readMonitors(
   db: Database,

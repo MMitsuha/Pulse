@@ -59,13 +59,9 @@
   --color-ring: var(--ring);
   --color-primary: var(--primary);
   --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--muted);
-  --color-secondary-foreground: var(--foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--foreground);
   --color-destructive: var(--danger);
-  --color-card: var(--background);
-  --color-card-foreground: var(--foreground);
   --color-sidebar: var(--sidebar);
   --color-tint: var(--tint);
 }
@@ -289,7 +285,10 @@
     opacity: 1;
   }
   .page-tabs {
-    @apply gap-5;
+    @apply gap-3 text-[13px] sm:gap-5 sm:text-sm;
+  }
+  .page-tabs button:focus-visible {
+    outline-offset: -2px;
   }
   .detail-log > .page-tabs {
     @apply justify-between gap-2 px-4 pt-4 text-[13px] sm:justify-start sm:gap-6 sm:px-5 sm:text-sm;

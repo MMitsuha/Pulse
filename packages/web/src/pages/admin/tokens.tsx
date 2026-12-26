@@ -34,10 +34,7 @@ function IssueToken({ onClose }: { onClose: () => void }) {
   const labels = useScopeLabels()
   const [selected, setSelected] = useState<Scope[]>(['read'])
   const [issued, setIssued] = useState<string>()
-  const action = useSubmission()
-  const close = () => {
-    if (!action.pending) onClose()
-  }
+  const action = useSubmission(onClose)
   if (issued)
     return (
       <Modal
@@ -55,7 +52,7 @@ function IssueToken({ onClose }: { onClose: () => void }) {
       </Modal>
     )
   return (
-    <Modal title={t('创建 API 令牌', 'Create API token')} onClose={close}>
+    <Modal title={t('创建 API 令牌', 'Create API token')} onClose={action.dismiss}>
       <form
         className="stack"
         onSubmit={action.submit(async (fields) => {
@@ -118,7 +115,11 @@ function IssueToken({ onClose }: { onClose: () => void }) {
           </fieldset>
         </fieldset>
         <Failure error={action.error} />
-        <FormActions onClose={close} pending={action.pending} label={t('创建令牌', 'Create token')} />
+        <FormActions
+          onClose={action.dismiss}
+          pending={action.pending}
+          label={t('创建令牌', 'Create token')}
+        />
       </form>
     </Modal>
   )
@@ -174,7 +175,9 @@ export function Tokens() {
               <article key={token.id} className="spread p-5">
                 <div className="min-w-0">
                   <div className="row flex-wrap">
-                    <h3 className="font-medium [overflow-wrap:anywhere]">{token.name}</h3>
+                    <h3 className="font-medium [overflow-wrap:anywhere]" id={'token-' + token.id}>
+                      {token.name}
+                    </h3>
                     {expired && <span className="chip">{t('已到期', 'Expired')}</span>}
                   </div>
                   <div className="mt-2 flex flex-wrap gap-1.5">
@@ -190,7 +193,7 @@ export function Tokens() {
                       {fmt.format(token.createdAt)}
                     </span>
                     <span>
-                      {expired ? t('已于以下时间到期 ', 'Expired ') : t('到期时间 ', 'Expires ')}
+                      {t('到期时间 ', expired ? 'Expired ' : 'Expires ')}
                       {fmt.format(token.expiresAt)}
                     </span>
                   </div>
@@ -199,6 +202,7 @@ export function Tokens() {
                   size="sm"
                   variant="outline"
                   className="text-destructive"
+                  aria-describedby={'token-' + token.id}
                   onClick={() => setRemoving(token)}
                 >
                   <Ban />

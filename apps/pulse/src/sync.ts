@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { apiOrigin } from './client'
-import { execute } from './collectors'
+import { execute, namespacePattern } from './collectors'
 const args = process.argv.slice(2)
 async function main() {
   const server = apiOrigin(),
@@ -41,7 +41,7 @@ async function main() {
     try {
       let yaml: string
       if (namespace) {
-        if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(namespace)) throw Error()
+        if (!namespacePattern.test(namespace)) throw Error()
         const raw = await execute('kubectl', [
           'get',
           'pulsemonitors.pulse.ksora.dev',

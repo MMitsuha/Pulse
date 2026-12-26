@@ -1,8 +1,8 @@
 import type { Bind, Query } from '@pulse/sdk'
 import type { MetricPoint, Period } from '@pulse/types'
 
-const hour = 3600000,
-  day = 24 * hour
+export const hour = 3_600_000
+export const day = 24 * hour
 export const dailyRetentionMs = 730 * day
 const periods: Record<Period, number> = { '24h': 24, '7d': 7, '30d': 30, '90d': 90 }
 interface Counts {
@@ -60,13 +60,17 @@ export function source(range: Period | { from: number }, now: number, id?: strin
   for (let t = firstFull; t <= last; t += step) times.push(t)
   return { sql, args, times }
 }
-export async function ratios(q: Query, now: number, id?: string) {
-  const { sql, args } = source('24h', now, id)
-  const rows = await q.all<{ monitor_id: string; samples: number; successes: number }>(
-    `
-  SELECT monitor_id,SUM(samples) AS samples,SUM(successes) AS successes FROM (${sql}) b GROUP BY monitor_id`,
+export function samplesByMonitor(range: Period | { from: number }, now: number, id?: string) {
+  const { sql, args } = source(range, now, id)
+  return {
+    sql: `SELECT monitor_id,SUM(samples) AS samples,SUM(successes) AS successes
+          FROM (${sql}) b GROUP BY monitor_id`,
     args,
-  )
+  }
+}
+export async function ratios(q: Query, now: number, id?: string) {
+  const { sql, args } = samplesByMonitor('24h', now, id)
+  const rows = await q.all<{ monitor_id: string; samples: number; successes: number }>(sql, args)
   return new Map(rows.map((r) => [r.monitor_id, (100 * Number(r.successes)) / Number(r.samples)]))
 }
 export async function history(q: Query, range: Period, id?: string, now = Date.now()) {

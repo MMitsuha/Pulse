@@ -20,6 +20,7 @@ import {
   type TemplateVars,
 } from '@pulse/types'
 import { publicLogo, render, openChannel, validateChannelNetwork } from '@pulse/server'
+import { policyChannelError } from '../alert/channels'
 import { dependencyError } from '../monitors/dependencies'
 
 const id = z.string().uuid()
@@ -217,13 +218,7 @@ function checkReferences(data: Snapshot) {
   const invalid = new Problem(400, 'backup_reference_invalid')
   if (dependencyError(new Map(data.monitors.map((m) => [m.id, m.dependsOn ?? []])))) throw invalid
   for (const p of data.policies) {
-    const targets = [...p.channelIds, ...p.escalations.flatMap((step) => step.channelIds)]
-    if (
-      targets.some((id) => !channels.has(id)) ||
-      (p.fallbackId && (!channels.has(p.fallbackId) || targets.includes(p.fallbackId))) ||
-      (p.templateId && !templates.has(p.templateId))
-    )
-      throw invalid
+    if (policyChannelError(p, channels) || (p.templateId && !templates.has(p.templateId))) throw invalid
   }
   for (const rule of data.rules) {
     if (!policies.has(rule.policyId) || rule.monitorIds.some((id) => !monitors.has(id))) throw invalid

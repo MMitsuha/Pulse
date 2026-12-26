@@ -132,15 +132,15 @@ function acceptedCodes(value: unknown) {
 
 const validate = validator(fields, (values) => {
   const method = String(values.method)
+  const getOrHead = method === 'GET' || method === 'HEAD'
   const body = values.body as string | undefined
   const keyword = values.keyword as string | undefined
-  if (body && (Buffer.byteLength(body) > 65_536 || method === 'GET' || method === 'HEAD')) {
+  if (body && (Buffer.byteLength(body) > 65_536 || getOrHead)) {
     throw new Problem(400, 'invalid_field', 'body')
   }
   if (method === 'HEAD' && (keyword || values.jsonCondition))
     throw new Problem(400, 'invalid_monitor_config')
-  if (values.maxRedirects && !['GET', 'HEAD'].includes(method))
-    throw new Problem(400, 'invalid_field', 'maxRedirects')
+  if (values.maxRedirects && !getOrHead) throw new Problem(400, 'invalid_field', 'maxRedirects')
   let redirectOrigin: string | undefined
   if (values.redirectOrigin) {
     const dest = new URL(endpoint(values.redirectOrigin))
@@ -174,7 +174,7 @@ export const httpPlugin = defineMonitor({
   check: networkCheck(validate, 'HTTP request failed', async ({ config, network, signal, trace }) => {
     const { url, method, headers, body, keyword, jsonCondition, statusCodes } = config
     const origin = new URL(url).origin
-    let options = { method, headers, body, signal, maxBytes: 1024 * 1024 }
+    let options = { method, headers, body }
     let current = url
     async function request(url: string, step: number, hop = 0) {
       const phase: import('@pulse/types').HttpPhase = {
@@ -192,7 +192,9 @@ export const httpPlugin = defineMonitor({
       trace?.push(phase)
       try {
         const response = await network.request(url, {
-          ...(step === 1 ? options : { method: 'GET', headers, signal, maxBytes: 1024 * 1024 }),
+          ...(step === 1 ? options : { method: 'GET', headers }),
+          signal,
+          maxBytes: 1024 * 1024,
           phase,
         })
         phase.code = response.status

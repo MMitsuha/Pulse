@@ -1,12 +1,11 @@
-import { dailyRetentionMs, history, ratios } from './window'
+import { dailyRetentionMs, day, history, hour, ratios } from './window'
 import { monthlyReport, percentiles } from './reports'
 import { z } from 'zod'
 import { definePlugin, type Metrics } from '@pulse/sdk'
 import { states, type Status } from '@pulse/types'
 
-const hour = 3600000,
-  day = 24 * hour
-const period = (value: string | null) => z.enum(['24h', '7d', '30d', '90d']).parse(value ?? '24h')
+const periodSchema = z.enum(['24h', '7d', '30d', '90d'])
+const period = (value: string | null) => periodSchema.parse(value ?? '24h')
 export const statisticsPlugin = definePlugin({
   id: 'statistics',
   name: 'Metrics',

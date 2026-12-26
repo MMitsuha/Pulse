@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
-import { Clock3, RefreshCw, Search, ShieldCheck } from 'lucide-react'
+import { Clock3, RefreshCw, ShieldCheck } from 'lucide-react'
 import {
   compareCertificateExpiry,
   type CertificateBand,
@@ -10,10 +10,11 @@ import {
 import { Empty, Failure, Heading, Loading } from '../components/common'
 import { State } from '../components/monitor-status'
 import { Button } from '../components/ui/button'
-import { Input } from '../components/ui/input'
 import { canKeepData, useData } from '../lib/api'
 import { useI18n } from '../lib/i18n'
 import { cn } from '../lib/utils'
+import { SearchBox } from '../components/ui/input'
+import { monitorPage, MonitorPager } from './monitors/pagination'
 
 const bands = ['expired', '7d', '14d', '30d', 'later', 'unknown'] as const
 const colors: Record<CertificateBand, string> = {
@@ -25,7 +26,6 @@ const colors: Record<CertificateBand, string> = {
   unknown: 'var(--muted-foreground)',
 }
 const columns = 'md:grid-cols-[minmax(0,1.4fr)_1fr_1.1fr_1.1fr]'
-const pageSize = 40
 
 function CertificateRow({ item }: { item: CertificateSummary }) {
   const { t, time } = useI18n()
@@ -60,7 +60,7 @@ function CertificateRow({ item }: { item: CertificateSummary }) {
         </div>
       </div>
       <div className="min-w-0">
-        <div className="eyebrow md:hidden">{t('预计剩余期限', 'Estimated time left')}</div>
+        <div className="eyebrow md:sr-only">{t('预计剩余期限', 'Estimated time left')}</div>
         <strong
           className="text-base font-semibold"
           style={{ color: item.stale && item.band === 'later' ? undefined : colors[item.band] }}
@@ -75,7 +75,7 @@ function CertificateRow({ item }: { item: CertificateSummary }) {
         )}
       </div>
       <div className="min-w-0">
-        <div className="eyebrow md:hidden">{t('最近获取证书信息', 'Last observation')}</div>
+        <div className="eyebrow md:sr-only">{t('最近获取证书信息', 'Last observation')}</div>
         <div className="text-[13px]">{time(item.observedAt)}</div>
         {item.confirmedExpired ? (
           <div className="subtle mt-1">{t('检测时已过期', 'Expired at check')}</div>
@@ -89,7 +89,7 @@ function CertificateRow({ item }: { item: CertificateSummary }) {
         ) : null}
       </div>
       <div className="min-w-0">
-        <div className="eyebrow md:hidden">{t('最近检测', 'Last check')}</div>
+        <div className="eyebrow md:sr-only">{t('最近检测', 'Last check')}</div>
         <div className="text-[13px]">{time(item.checkedAt)}</div>
         <div className={cn('subtle mt-1', item.checkOk === false && 'text-destructive')}>
           {item.checkOk === null
@@ -121,20 +121,25 @@ export function Certificates() {
     later: t('超过 30 天', '> 30 days'),
     unknown: t('期限未知', 'Unknown'),
   }
+  const total = data.certificates.length
+  const updated = time(data.asOf)
+  const filtered = !!(band || condition || search)
   const query = search.trim().toLowerCase()
-  const matching = data.certificates.filter(
-    (item) =>
-      (!query || (item.name + ' ' + item.group).toLowerCase().includes(query)) &&
-      (!condition ||
-        (condition === 'failed' && item.checkOk === false) ||
-        (condition === 'stale' && item.stale) ||
-        condition === item.status),
-  )
-  const list = matching.filter((item) => !band || item.band === band)
+  const counts = new Map<CertificateBand, number>()
+  const list: CertificateSummary[] = []
+  for (const item of data.certificates) {
+    if (query && !(item.name + ' ' + item.group).toLowerCase().includes(query)) continue
+    const matches =
+      !condition ||
+      (condition === 'failed' && item.checkOk === false) ||
+      (condition === 'stale' && item.stale) ||
+      condition === item.status
+    if (!matches) continue
+    counts.set(item.band, (counts.get(item.band) ?? 0) + 1)
+    if (!band || item.band === band) list.push(item)
+  }
   if (sort === 'desc') list.sort((a, b) => compareCertificateExpiry(a, b, true))
-  const pages = Math.ceil(list.length / pageSize)
-  const current = Math.max(0, Math.min(page, pages - 1))
-  const visible = list.slice(current * pageSize, (current + 1) * pageSize)
+  const { pages, current, visible, range } = monitorPage(list, page)
   if (page !== current) setPage(current)
   function clear() {
     setSearch('')
@@ -147,11 +152,8 @@ export function Certificates() {
       <Heading
         title={t('证书到期', 'Certificates')}
         description={t(
-          '共 ' + data.certificates.length + ' 个 SSL/TLS 监控 · 更新于 ' + time(data.asOf),
-          data.certificates.length +
-            (data.certificates.length === 1 ? ' SSL/TLS monitor' : ' SSL/TLS monitors') +
-            ' · Updated ' +
-            time(data.asOf),
+          `共 ${total} 个 SSL/TLS 监控 · 更新于 ${updated}`,
+          `${total} SSL/TLS ${total === 1 ? 'monitor' : 'monitors'} · Updated ${updated}`,
         )}
       >
         <Button variant="outline" disabled={isFetching} onClick={() => void refetch()}>
@@ -160,7 +162,7 @@ export function Certificates() {
         </Button>
       </Heading>
       <Failure error={error} />
-      {!data.certificates.length ? (
+      {!total ? (
         <Empty
           icon={<ShieldCheck />}
           title={t('暂无 TLS 监控', 'No TLS monitors')}
@@ -194,9 +196,7 @@ export function Certificates() {
                   <span className="size-2 rounded-full" style={{ background: colors[value] }} />
                   {labels[value]}
                 </span>
-                <strong className="text-2xl font-semibold">
-                  {matching.filter((item) => item.band === value).length}
-                </strong>
+                <strong className="text-2xl font-semibold">{counts.get(value) ?? 0}</strong>
               </button>
             ))}
           </section>
@@ -207,20 +207,15 @@ export function Certificates() {
             )}
           </p>
           <div className="row min-w-0 flex-wrap">
-            <div className="relative w-full sm:w-auto sm:min-w-48 sm:flex-1">
-              <Search className="absolute top-2.5 left-3 text-muted-foreground" size={16} />
-              <Input
-                type="search"
-                className="pl-9"
-                aria-label={t('搜索监控或分组', 'Search monitors or groups')}
-                placeholder={t('搜索监控或分组', 'Search monitors or groups')}
-                value={search}
-                onChange={(event) => {
-                  setSearch(event.target.value)
-                  setPage(0)
-                }}
-              />
-            </div>
+            <SearchBox
+              className="basis-full sm:min-w-48 sm:basis-0"
+              label={t('搜索监控或分组', 'Search monitors or groups')}
+              value={search}
+              set={(value) => {
+                setSearch(value)
+                setPage(0)
+              }}
+            />
             <select
               className="control sm:w-auto"
               aria-label={t('检测状态', 'Check status')}
@@ -249,46 +244,23 @@ export function Certificates() {
               <option value="desc">{t('最晚到期优先', 'Latest expiry first')}</option>
             </select>
           </div>
-          {(band || condition || search || pages > 1) && (
+          {(filtered || pages > 1) && (
             <div className="spread text-[13px]">
               <div className="row flex-wrap">
                 <span role="status" className="subtle">
-                  {pages > 1 &&
-                    current * pageSize + 1 + '–' + (current * pageSize + visible.length) + ' / '}
+                  {range}
                   {t(
                     '共 ' + list.length + ' 个监控',
                     list.length === 1 ? '1 monitor' : list.length + ' monitors',
                   )}
                 </span>
-                {(band || condition || search) && (
+                {filtered && (
                   <button type="button" className="link" onClick={clear}>
                     {t('清空筛选', 'Clear filters')}
                   </button>
                 )}
               </div>
-              {pages > 1 && (
-                <div className="row">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={!current}
-                    onClick={() => setPage(current - 1)}
-                  >
-                    {t('上一页', 'Previous')}
-                  </Button>
-                  <span>
-                    {current + 1} / {pages}
-                  </span>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={current + 1 === pages}
-                    onClick={() => setPage(current + 1)}
-                  >
-                    {t('下一页', 'Next')}
-                  </Button>
-                </div>
-              )}
+              <MonitorPager current={current} pages={pages} onChange={setPage} />
             </div>
           )}
           {visible.length ? (

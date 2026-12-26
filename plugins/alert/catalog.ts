@@ -7,9 +7,10 @@ import {
   type NotificationPolicy,
   type MonitorSettings,
 } from '@pulse/types'
-import { audibleAt, matches, recipientKey, escalationKey } from './timing'
-import { holdUntil } from './hold'
+import { audibleAt, matches, recipientKey, escalationKey, reminderAt } from './timing'
+import { holdUntil, maintenanceUntil } from './hold'
 import { dependencyDeadline } from './dependencies'
+import { policyChannelError } from './channels'
 
 interface RuleRow {
   id: string
@@ -90,11 +91,7 @@ export const policiesPlugin = definePlugin({
         const issue = await incidents.load(q, source.incidentId)
         if (!issue) return null
         const ended = kind === 'recovery' || kind === 'resolved'
-        if (
-          (ended && issue.incident.status !== 'resolved') ||
-          (!ended && issue.incident.status !== 'open')
-        )
-          return null
+        if (issue.incident.status !== (ended ? 'resolved' : 'open')) return null
         // A routing edit can restore the same recipients while an obsolete batch is still queued.
         // Only reminders have multiple legitimate rounds with overlapping retries.
         if (
@@ -121,11 +118,8 @@ export const policiesPlugin = definePlugin({
           (source.status && source.status !== issue.current)
         )
           return null
-        const maintenance = await q.one<{ until_time: number | null }>(
-          'SELECT MAX(ends_at) AS until_time FROM maintenance_windows WHERE monitor_id=? AND starts_at<=? AND ends_at>?',
-          [source.monitorId, now, now],
-        )
-        if (maintenance?.until_time) return maintenance.until_time
+        const maintenance = await maintenanceUntil(q, source.monitorId, now)
+        if (maintenance) return maintenance
         const direct = source.ruleId.startsWith(directPrefix)
         const match = direct
           ? undefined
@@ -138,9 +132,12 @@ export const policiesPlugin = definePlugin({
         const active = policy(row)
         if (ended && !active.recovery) return null
         if (!ended) {
-          if (match && !matches(rule(match), issue.incident, issue.monitor)) return null
-          if (match && issue.incident.startedAt + rule(match).delaySec * 1000 > now)
-            return issue.incident.startedAt + rule(match).delaySec * 1000
+          if (match) {
+            const currentRule = rule(match)
+            if (!matches(currentRule, issue.incident, issue.monitor)) return null
+            const start = issue.incident.startedAt + currentRule.delaySec * 1000
+            if (start > now) return start
+          }
           if (source.stage?.startsWith('escalation:')) {
             if (!active.escalations.some((s) => escalationKey(s) === source.stage)) return null
           } else if (source.recipientKey && source.recipientKey !== recipientKey(active.channelIds))
@@ -149,7 +146,7 @@ export const policiesPlugin = definePlugin({
             if (!active.repeatSec) return null
             // The interval may change while a reminder is grouped or deferred.
             if (source.repeatFrom !== undefined) {
-              const due = source.repeatFrom + Math.max(active.repeatSec, active.cooldownSec) * 1000
+              const due = reminderAt(active, source.repeatFrom)
               if (due > now) return audibleAt(active, due)
             }
           }
@@ -172,23 +169,11 @@ export const policiesPlugin = definePlugin({
       const input = policySchema.parse(body)
       const id = existing ?? randomUUID()
       await db.tx(async (q) => {
-        const channels = new Set([
-          ...input.channelIds,
-          ...input.escalations.flatMap((e) => e.channelIds),
-          ...(input.fallbackId ? [input.fallbackId] : []),
-        ])
         const available = new Set(
           (await q.all<{ id: string }>('SELECT id FROM notification_channels')).map((r) => r.id),
         )
-        for (const channel of channels)
-          if (!available.has(channel)) throw new Problem(400, 'invalid_channel')
-        if (
-          input.fallbackId &&
-          [...input.channelIds, ...input.escalations.flatMap((e) => e.channelIds)].includes(
-            input.fallbackId,
-          )
-        )
-          throw new Problem(400, 'invalid_fallback')
+        const error = policyChannelError(input, available)
+        if (error) throw new Problem(400, error)
         if (
           input.templateId &&
           !(await q.one('SELECT id FROM notification_templates WHERE id=?', [input.templateId]))

@@ -1,4 +1,5 @@
 import { telegramRoutes } from '../notifier-telegram/actions'
+import { primaryAndEscalationIds } from '../alert/channels'
 import { randomUUID } from 'node:crypto'
 import {
   definePlugin,
@@ -17,7 +18,7 @@ import {
   presentNetwork,
   channelTarget,
 } from '@pulse/server'
-import { channelSchema, type NotificationPolicy } from '@pulse/types'
+import { channelSchema, type PolicyConfig } from '@pulse/types'
 
 interface Row {
   id: string
@@ -135,12 +136,8 @@ export const channelsPlugin = definePlugin({
         await lockChannel(q, params.id)
         const rows = await q.all<{ definition: string }>('SELECT definition FROM notification_policies')
         for (const row of rows) {
-          const p = JSON.parse(row.definition) as NotificationPolicy
-          if (
-            [p.fallbackId, ...p.channelIds, ...p.escalations.flatMap((e) => e.channelIds)].includes(
-              params.id,
-            )
-          )
+          const p = JSON.parse(row.definition) as Omit<PolicyConfig, 'name'>
+          if (primaryAndEscalationIds(p).includes(params.id) || p.fallbackId === params.id)
             throw new Problem(409, 'in_use')
         }
         if (

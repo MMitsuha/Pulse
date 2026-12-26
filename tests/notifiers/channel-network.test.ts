@@ -187,7 +187,7 @@ it('allows a separate CA through CONNECT and rejects an unrelated certificate', 
   const endpoint = await listen(tlsServer({ cert, key }, (_req, res) => res.end('trusted')))
   const proxy = createServer()
   let count = 0
-  proxy.on('connect', (req, client) => {
+  proxy.on('connect', (_req, client) => {
     count++
     const remote = connect(endpoint, '127.0.0.1', () => {
       client.write('HTTP/1.1 200 Connection Established\r\n\r\n')

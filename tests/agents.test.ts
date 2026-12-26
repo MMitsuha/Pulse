@@ -205,21 +205,26 @@ it('collects systemd, docker and kubernetes health states and flags linger/init/
       if (type === 'services')
         return JSON.stringify({
           kind: 'ServiceList',
-          items: [{ metadata: { name: 'web', namespace: 'apps' }, spec: { type: 'ClusterIP' } }],
+          items: ['web', 'api'].map((name) => ({
+            metadata: { name, namespace: 'apps' },
+            spec: { type: 'ClusterIP' },
+          })),
         })
       if (type === 'endpointslices.discovery.k8s.io')
         return JSON.stringify({
           kind: 'EndpointSliceList',
           items: [
-            {
-              metadata: {
-                name: 'web-1',
-                namespace: 'apps',
-                labels: { 'kubernetes.io/service-name': 'web' },
-              },
-              endpoints: [{ conditions: { ready: false } }],
+            ['web', false],
+            ['api', true],
+            ['api', false],
+          ].map(([service, ready], i) => ({
+            metadata: {
+              name: 'slice-' + i,
+              namespace: 'apps',
+              labels: { 'kubernetes.io/service-name': service },
             },
-          ],
+            endpoints: [{ conditions: { ready } }],
+          })),
         })
       if (type === 'nodes')
         return JSON.stringify({
@@ -245,6 +250,7 @@ it('collects systemd, docker and kubernetes health states and flags linger/init/
         detail: expect.stringContaining('No ready endpoints'),
       }),
       expect.objectContaining({ key: 'k8s:Node/cluster/node-1', status: 'DOWN' }),
+      expect.objectContaining({ key: 'k8s:Service/apps/api', status: 'UP' }),
     ]),
   )
   expect(errors).toEqual([])

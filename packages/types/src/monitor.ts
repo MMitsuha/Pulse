@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { Config } from './extensions'
+import { clearSecrets, offsetMin, providerConfig, providerId } from './validation'
 export const states = ['UP', 'DOWN', 'DEGRADED', 'PENDING', 'PAUSED', 'MAINTENANCE'] as const
 export type Status = (typeof states)[number]
 export const levels = ['Info', 'Warning', 'Critical'] as const
@@ -18,7 +19,7 @@ export type Maintenance = z.infer<typeof windowSchema>
 const repeatSchema = z.strictObject({
   frequency: z.enum(['weekly', 'monthly']),
   count: z.number().int().min(2).max(maintenanceLimit),
-  offsetMin: z.number().int().min(-720).max(840),
+  offsetMin,
 })
 export type MaintenanceRepeat = z.infer<typeof repeatSchema>
 
@@ -74,9 +75,9 @@ export const flapSchema = z.strictObject({
 export type FlapSettings = z.infer<typeof flapSchema>
 export const monitorSchema = z.object({
   name: z.string().trim().min(1).max(120),
-  provider: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/),
-  config: z.record(z.string(), z.unknown()).default({}),
-  clearSecrets: z.array(z.string().max(64)).max(30).default([]),
+  provider: providerId,
+  config: providerConfig,
+  clearSecrets,
   authorized: z.literal(true).optional(),
   allowPrivate: z.boolean().default(false),
   allowReserved: z.boolean().default(false),

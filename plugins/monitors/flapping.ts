@@ -1,5 +1,13 @@
+import type { Query } from '@pulse/sdk'
 import type { Status } from '@pulse/types'
 import { settings, type MonitorRow } from './records'
+
+export function recheckFlappingAlerts(q: Query, id: string, at: number) {
+  return q.run(
+    'UPDATE alert_work SET due_at=? WHERE incident_id IN (SELECT id FROM incidents WHERE monitor_id=?) AND due_at>?',
+    [at, id, at],
+  )
+}
 
 export function observe(row: MonitorRow, status: Status, at: number, ok: boolean) {
   const { flap } = settings(row)

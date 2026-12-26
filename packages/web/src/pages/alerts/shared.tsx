@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { CheckBox, Field } from '../../components/common'
 import { Input } from '../../components/ui/input'
+
 export function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
   return (
     <fieldset className="stack min-w-0 rounded-lg border p-4">
@@ -21,19 +22,19 @@ export function Choices<T extends string>({
   set,
 }: {
   label: string
-  options: { id: T; name: string; disabled?: boolean }[]
+  options: { id: T; name: string }[]
   value: T[]
   set: (ids: T[]) => void
 }) {
+  const selected = new Set(value)
   return (
-    <fieldset className="grid gap-2">
+    <fieldset className="grid min-w-0 gap-2">
       <legend className="mb-2 text-[13px] font-medium">{label}</legend>
       <div className="flex max-h-36 flex-wrap gap-x-5 gap-y-3 overflow-auto py-0.5">
         {options.map((o) => (
           <CheckBox
             key={o.id}
-            checked={value.includes(o.id)}
-            disabled={o.disabled}
+            checked={selected.has(o.id)}
             onChange={(v) => set(v ? [...value, o.id] : value.filter((id) => id !== o.id))}
           >
             <span className="break-all">{o.name}</span>
@@ -49,17 +50,15 @@ export function Count({
   initial,
   min = 0,
   max = 31536000,
-  hint,
 }: {
   label: string
   name: string
   initial: number
   min?: number
   max?: number
-  hint?: string
 }) {
   return (
-    <Field label={label} hint={hint}>
+    <Field label={label}>
       <Input type="number" name={name} required min={min} max={max} defaultValue={initial} />
     </Field>
   )

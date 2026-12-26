@@ -3,21 +3,25 @@ import { useMutation } from '@tanstack/react-query'
 import { X } from 'lucide-react'
 import type { User, Config } from '@pulse/types'
 import { useData, request } from '../../lib/api'
-import { useI18n } from '../../lib/i18n'
+import { roleLabels, useI18n } from '../../lib/i18n'
 import { Failure, IconButton, Field } from '../../components/common'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 
 export function TelegramBindings({ config, set }: { config: Config; set: (c: Config) => void }) {
-  const { t } = useI18n()
+  const { t, lang } = useI18n()
   const { data, error } = useData<User[]>('/users')
   const [chat, setChat] = useState('')
   const [account, setAccount] = useState('')
   const bindings = (config.bindings ?? {}) as Record<string, string>
+  const entries = Object.entries(bindings)
+  const usernames = new Map(data?.map((u) => [u.id, u.username]))
+  const loading = !data && !error
+  const unavailable = loading ? t('加载中', 'Loading') : t('账户不可用', 'Account unavailable')
   return (
     <details className="rounded-lg border p-3">
       <summary className="font-medium">
-        {t('Telegram 交互权限', 'Telegram interaction access')} · {Object.keys(bindings).length}
+        {t('Telegram 交互权限', 'Telegram interaction access')} · {entries.length}
       </summary>
       <div className="stack mt-3">
         <p className="subtle">
@@ -31,11 +35,21 @@ export function TelegramBindings({ config, set }: { config: Config; set: (c: Con
             <Input value={chat} inputMode="numeric" onChange={(e) => setChat(e.target.value.trim())} />
           </Field>
           <Field label={t('Pulse 账户', 'Pulse account')}>
-            <select className="control" value={account} onChange={(e) => setAccount(e.target.value)}>
-              <option value="">{t('选择用户', 'Choose user')}</option>
+            <select
+              className="control"
+              value={account}
+              disabled={!data}
+              onChange={(e) => setAccount(e.target.value)}
+            >
+              <option value="">{data ? t('选择用户', 'Choose user') : unavailable}</option>
+              {account && !usernames.has(account) && (
+                <option value={account} disabled>
+                  {unavailable}
+                </option>
+              )}
               {data?.map((u) => (
                 <option key={u.id} value={u.id}>
-                  {u.username} · {u.role}
+                  {u.username} · {roleLabels[u.role][lang]}
                 </option>
               ))}
             </select>
@@ -45,7 +59,9 @@ export function TelegramBindings({ config, set }: { config: Config; set: (c: Con
           size="sm"
           type="button"
           variant="outline"
-          disabled={!account || !/^[1-9]\d{0,15}$/.test(chat) || Object.hasOwn(bindings, chat)}
+          disabled={
+            !usernames.has(account) || !/^[1-9]\d{0,15}$/.test(chat) || Object.hasOwn(bindings, chat)
+          }
           onClick={() => {
             set({ ...config, bindings: { ...bindings, [chat]: account } })
             setChat('')
@@ -54,10 +70,10 @@ export function TelegramBindings({ config, set }: { config: Config; set: (c: Con
         >
           {t('绑定用户', 'Bind user')}
         </Button>
-        {Object.entries(bindings).map(([id, value]) => (
+        {entries.map(([id, value]) => (
           <div key={id} className="spread">
             <span className="break-all">
-              {id} → {data?.find((u) => u.id === value)?.username ?? t('账户不可用', 'Unavailable')}
+              {id} → {usernames.get(value) ?? unavailable}
             </span>
             <IconButton
               label={t('移除绑定 ', 'Remove binding ') + id}
@@ -90,6 +106,7 @@ export function WebhookControl({ id }: { id: string }) {
           <Button
             type="button"
             key={String(enable)}
+            aria-describedby={'channel-' + id}
             size="sm"
             variant="outline"
             disabled={op.isPending}

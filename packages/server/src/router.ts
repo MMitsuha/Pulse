@@ -6,6 +6,7 @@ interface Route {
   method: Method
   path: string
   parts: string[]
+  parameterCount: number
   permission: Permission
   handler: Handler
 }
@@ -19,17 +20,14 @@ export class Routes {
       method,
       path,
       parts,
+      parameterCount: parts.filter((part) => part.startsWith(':')).length,
       permission,
       handler: (req) => owner.fiber.task<unknown>(() => handler(req)),
     }
     owner.effect(() => {
       this.routes.push(route)
       // Literal endpoints take precedence over an id parameter.
-      this.routes.sort(
-        (a, b) =>
-          a.parts.filter((x) => x.startsWith(':')).length -
-          b.parts.filter((x) => x.startsWith(':')).length,
-      )
+      this.routes.sort((a, b) => a.parameterCount - b.parameterCount)
       return () => {
         this.routes = this.routes.filter((r) => r !== route)
       }

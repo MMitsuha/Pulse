@@ -121,78 +121,69 @@ export const telegram = defineNotifier({
         ])
       }
     }
-    const base = { chat_id: chatId, text, link_preview_options: { is_disabled: true } }
+    const message = {
+      chat_id: chatId,
+      text,
+      link_preview_options: { is_disabled: true },
+      ...(buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}),
+    }
     const url = 'https://api.telegram.org/bot' + token + '/'
-    const markup = buttons.length ? { reply_markup: { inline_keyboard: buttons } } : {}
     const stateful = !!mode && mode !== 'new'
-    const parseBody = (body: string, status: number) => {
+    async function updateMessage(method: 'editMessageText' | 'deleteMessage', messageId: number) {
+      const deleting = method === 'deleteMessage'
+      const payload = deleting ? { chat_id: chatId } : message
+      const { body, status } = await input.network.request(url + method, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ ...payload, message_id: messageId }),
+        signal: input.signal,
+        maxBytes: deleting ? 16384 : 65536,
+      })
+      let data: {
+        ok?: boolean
+        result?: { message_id?: number } | boolean
+        description?: string
+        error_code?: number
+      }
       try {
-        return JSON.parse(body) as {
-          ok?: boolean
-          result?: { message_id?: number } | boolean
-          description?: string
-          error_code?: number
-        }
+        data = JSON.parse(body)
       } catch {
         rejected(status)
       }
+      const ok =
+        status === 200 &&
+        data.ok === true &&
+        (deleting || (typeof data.result === 'object' && data.result?.message_id === messageId))
+      const reason = status === 400 && typeof data.description === 'string' ? data.description : ''
+      return { ok, reason, code: data.error_code ?? status }
     }
-    let undeletable = false
-    const removing = (mode === 'delete' || mode === 'replace') && !!meta?.recovered
-    if (meta && removing) {
+    const removing = meta?.recovered && (mode === 'delete' || mode === 'replace')
+    if (removing) {
+      let undeletable = false
       const ids = meta.messageIds?.length
         ? meta.messageIds
         : meta.messageId != null
           ? [meta.messageId]
           : []
       for (const messageId of ids) {
-        const response = await input.network.request(url + 'deleteMessage', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json; charset=utf-8' },
-          body: JSON.stringify({ chat_id: chatId, message_id: messageId }),
-          signal: input.signal,
-          maxBytes: 16384,
-        })
-        const data = parseBody(response.body, response.status)
-        const desc = typeof data.description === 'string' ? data.description : ''
-        const gone = response.status === 400 && /message to delete not found/i.test(desc)
-        if ((response.status === 200 && data.ok === true) || gone) meta.remove?.(messageId)
-        else if (response.status === 400 && /message can't be deleted/i.test(desc)) undeletable = true
-        else rejected(data.error_code ?? response.status)
+        const { ok, reason, code } = await updateMessage('deleteMessage', messageId)
+        if (ok || /message to delete not found/i.test(reason)) meta.remove?.(messageId)
+        else if (/message can't be deleted/i.test(reason)) undeletable = true
+        else rejected(code)
       }
       if (mode === 'delete' && !undeletable) return
     }
-    if (meta?.messageId && stateful && (!removing || (mode === 'delete' && undeletable))) {
-      const response = await input.network.request(url + 'editMessageText', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json; charset=utf-8' },
-        body: JSON.stringify({ ...base, ...markup, message_id: meta.messageId }),
-        signal: input.signal,
-        maxBytes: 65536,
-      })
-      const data = parseBody(response.body, response.status)
-      const desc = typeof data.description === 'string' ? data.description : ''
-      const success =
-        response.status === 200 &&
-        data.ok === true &&
-        typeof data.result === 'object' &&
-        data.result?.message_id === meta.messageId
-      const unchanged = response.status === 400 && /message is not modified/i.test(desc)
-      if (success || unchanged) {
+    if (meta?.messageId && stateful && (!removing || mode === 'delete')) {
+      const { ok, reason, code } = await updateMessage('editMessageText', meta.messageId)
+      if (ok || /message is not modified/i.test(reason)) {
         meta.record(meta.messageId)
         if (!meta.closed || mode === 'edit' || mode === 'delete') return
-      } else if (!(
-        response.status === 400 && /message (?:to edit not found|can't be edited)/i.test(desc)
-      ))
-        rejected(data.error_code ?? response.status)
+      } else if (!/message (?:to edit not found|can't be edited)/i.test(reason)) rejected(code)
     }
-    const result = await post(input, url + 'sendMessage', { ...base, ...markup })
-    if (
-      result.ok !== true ||
-      result.error_code !== undefined ||
-      !sentMessage.safeParse(result.result).success
-    )
+    const result = await post(input, url + 'sendMessage', message)
+    const sent = sentMessage.safeParse(result.result)
+    if (result.ok !== true || result.error_code !== undefined || !sent.success)
       rejected(result.error_code)
-    if (meta && (buttons.length || stateful)) meta.record(sentMessage.parse(result.result).message_id)
+    if (meta && (buttons.length || stateful)) meta.record(sent.data.message_id)
   }),
 })

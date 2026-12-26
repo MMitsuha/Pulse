@@ -1,6 +1,6 @@
 import { CircleCheck, PauseCircle, TriangleAlert, Clock3, CircleX, Wrench } from 'lucide-react'
 import type { Status, Monitor, Severity } from '@pulse/types'
-import { useI18n } from '../lib/i18n'
+import { severityLabels, useI18n } from '../lib/i18n'
 
 export const statusInfo = {
   UP: {
@@ -84,7 +84,7 @@ export function State({
   )
 }
 export function Level({ level }: { level: Severity }) {
-  const { t } = useI18n()
+  const { lang } = useI18n()
   return (
     <span
       className="chip"
@@ -93,11 +93,7 @@ export function Level({ level }: { level: Severity }) {
           level === 'Critical' ? 'var(--danger)' : level === 'Warning' ? 'var(--warn)' : 'var(--chart)',
       }}
     >
-      {
-        { Critical: t('严重', 'Critical'), Warning: t('警告', 'Warning'), Info: t('信息', 'Info') }[
-          level
-        ]
-      }
+      {severityLabels[level][lang]}
     </span>
   )
 }

@@ -21,7 +21,7 @@ export async function readyParts(
 ) {
   const original: Part[] = JSON.parse(row.payload)
   const ready: Part[] = []
-  const deferred: Array<{ part: Part; due: number }> = []
+  const deferred = new Map<Part, number>()
   const cancelled: Part[] = []
   for (const part of original) {
     // Dropping a withdrawn fallback must not release the failed primary's stage marker.
@@ -37,11 +37,11 @@ export async function readyParts(
         ? now
         : await policies.nextAllowed(q, part.source, part.kind, now)
     if (due === null) cancelled.push(part)
-    else if (due > now) deferred.push({ part, due })
+    else if (due > now) deferred.set(part, due)
     else ready.push(part)
   }
-  if (deferred.length === original.length) {
-    const first = Math.min(...deferred.map((item) => item.due))
+  if (deferred.size === original.length) {
+    const first = Math.min(...deferred.values())
     await q.run(
       "UPDATE deliveries SET status='pending',due_at=?,lease_id=NULL,lease_until=NULL WHERE id=?",
       [first, row.id],
@@ -50,9 +50,7 @@ export async function readyParts(
   }
   // Keep cancelled rows searchable, but never retain a deferred recipient in a
   // cancelled payload that an administrator may later choose to resend.
-  const retained = ready.length
-    ? ready
-    : original.filter((part) => !deferred.some((item) => item.part === part))
+  const retained = ready.length ? ready : original.filter((part) => !deferred.has(part))
   if (!ready.length) {
     await q.run(
       "UPDATE deliveries SET status='cancelled',error=?,payload=?,lease_id=NULL,lease_until=NULL WHERE id=?",
@@ -62,7 +60,7 @@ export async function readyParts(
   if (retained.length !== original.length) {
     await q.run('DELETE FROM delivery_sources WHERE delivery_id=?', [row.id])
     for (const part of retained) if (part.source) await addSource(q, row.id, part.source)
-    for (const { part, due } of deferred) {
+    for (const [part, due] of deferred) {
       const id = await insert(
         q,
         {

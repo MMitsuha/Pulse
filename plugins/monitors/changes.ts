@@ -6,7 +6,7 @@ import { audit, digest } from '@pulse/server'
 import { Problem, publicConfig, requireValue, type Query, type Principal } from '@pulse/sdk'
 import { monitorSchema, type MonitorSaved, type Config } from '@pulse/types'
 import { lockDependencies } from './dependencies'
-import { getWindows, settings, unlock, type MonitorRow } from './records'
+import { getMonitor, getMonitorWindows, getWindows, settings, unlock, type MonitorRow } from './records'
 
 const tags = z.array(z.string().trim().min(1).max(48)).max(30)
 const patchSchema = monitorSchema.pick({
@@ -86,13 +86,7 @@ export type Save = (
 ) => Promise<MonitorSaved & { resetJob?: boolean }>
 export function changeRoutes(ctx: Context, save: Save) {
   const { db, api, bus, providers, vault } = ctx
-  const get = async (q: Query, id: string) =>
-    requireValue(
-      await q.one<MonitorRow>(
-        'SELECT * FROM monitors WHERE id=?' + (db.dialect === 'postgres' ? ' FOR UPDATE' : ''),
-        [id],
-      ),
-    )
+  const lock = db.dialect === 'postgres' ? ' FOR UPDATE' : ''
   function view(row: MonitorRow) {
     const plugin = requireValue(providers.monitors.get(row.provider), 'provider_unavailable')
     return {
@@ -176,9 +170,9 @@ export function changeRoutes(ctx: Context, save: Save) {
             for (const { doc, id, key } of items) {
               if (id && seen.has(id)) throw new Problem(400, 'invalid_manifest')
               if (id) seen.add(id)
-              const row = id ? await get(q, id) : undefined
+              const row = id ? await getMonitor(q, id, lock) : undefined
               const before = row
-                ? { ...view(row), windows: (await getWindows(q, row.id)).get(row.id) ?? [] }
+                ? { ...view(row), windows: await getMonitorWindows(q, row.id) }
                 : undefined
               version.push(row ? [id, row.definition, row.config, row.name, before?.windows] : null)
               let data: Config
@@ -227,8 +221,8 @@ export function changeRoutes(ctx: Context, save: Save) {
               }
               const validated = monitorSchema.strict().parse({ ...data, authorized: true })
               const res = await save(user!, validated, id, q)
-              const latest = await get(q, res.id)
-              const after = { ...view(latest), windows: (await getWindows(q, res.id)).get(res.id) ?? [] }
+              const latest = await getMonitor(q, res.id, lock)
+              const after = { ...view(latest), windows: await getMonitorWindows(q, res.id) }
               const fields: Record<string, unknown> = {}
               for (const [key, value] of Object.entries(after)) {
                 const prev = before?.[key as keyof typeof before]

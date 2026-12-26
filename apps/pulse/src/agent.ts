@@ -1,12 +1,12 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import { snapshotSchema } from '@pulse/types'
 import { collect } from './collectors'
-import { apiOrigin } from './client'
+import { agentTokenPattern, apiOrigin } from './client'
 
 async function main() {
   const once = process.argv.includes('--once')
   const token = process.env.PULSE_AGENT_TOKEN
-  if (!token || !/^[-\w]{43}$/.test(token)) throw Error('invalid token')
+  if (!token || !agentTokenPattern.test(token)) throw Error('invalid token')
   const endpoint = apiOrigin() + '/agents/report'
   // Children (docker, kubectl, systemctl) never need the Pulse token.
   delete process.env.PULSE_AGENT_TOKEN
@@ -53,10 +53,7 @@ async function main() {
         )
     } catch {
       console.error('Agent collection or reporting failed')
-      if (once) {
-        process.exitCode = 1
-        return
-      }
+      if (once) process.exitCode = 1
     }
     if (once) return
     await delay(Math.max(1000, interval * 1000 - (Date.now() - start)))

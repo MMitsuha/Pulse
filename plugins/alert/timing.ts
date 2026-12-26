@@ -2,6 +2,9 @@ import type { NotificationPolicy, AlertRule, Incident, MonitorSettings } from '@
 export const recipientKey = (ids: string[]) => [...ids].sort().join(',')
 export const escalationKey = (step: NotificationPolicy['escalations'][number]) =>
   'escalation:' + step.afterSec + ':' + recipientKey(step.channelIds)
+export function reminderAt(policy: NotificationPolicy, sentAt: number) {
+  return sentAt + Math.max(policy.repeatSec, policy.cooldownSec) * 1000
+}
 export function matches(rule: AlertRule, incident: Incident, monitor: MonitorSettings) {
   return (
     rule.enabled &&

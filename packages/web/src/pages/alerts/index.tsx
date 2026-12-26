@@ -14,7 +14,7 @@ import {
 } from 'lucide-react'
 import type { NotificationPolicy as Policy, AlertRule, NotificationChannel } from '@pulse/types'
 import { canKeepData, useData, request, invalidate, useUser } from '../../lib/api'
-import { useI18n } from '../../lib/i18n'
+import { severityLabels, useI18n } from '../../lib/i18n'
 import { Empty, Heading, PageTabs, Loading, Failure, IconButton } from '../../components/common'
 import { Button } from '../../components/ui/button'
 import { DeleteItem } from '../../components/confirm'
@@ -24,7 +24,8 @@ import { RuleEditor } from './rule-editor'
 
 export function Alerts() {
   const { t, lang } = useI18n()
-  const write = useUser().role !== 'viewer'
+  const { role } = useUser()
+  const write = role !== 'viewer'
   const [tab, setTab] = useState('rules')
   const [editingRule, setRule] = useState<AlertRule | null>()
   const [editingPolicy, setPolicy] = useState<Policy | null>()
@@ -40,29 +41,34 @@ export function Alerts() {
   const error = rules.error ?? policies.error ?? channels.error
   if (!rules.data || !policies.data || !channels.data || !canKeepData(error))
     return error ? <Failure error={error} /> : <Loading />
-  const hasPolicy = policies.data.length > 0,
-    hasChannel = channels.data.length > 0
-  const empty = tab === 'rules' ? !rules.data.length : !policies.data.length
   const isRule = tab === 'rules'
-  const channelsFor = (ids: string[]) =>
-    ids
-      .map((id) => channels.data?.find((c) => c.id === id)?.name ?? t('不可用', 'Unavailable'))
-      .join(' · ')
+  const hasPolicy = policies.data.length > 0
+  const hasChannel = channels.data.length > 0
+  const addRule = isRule && hasPolicy
+  const empty = isRule ? !rules.data.length : !hasPolicy
+  const policyById = new Map(policies.data.map((p) => [p.id, p]))
+  const channelNames = new Map(channels.data.map((c) => [c.id, c.name]))
+  const unavailable = t('不可用', 'Unavailable')
+  const channelsFor = (ids: string[]) => ids.map((id) => channelNames.get(id) ?? unavailable).join(' · ')
+  function emptyTitle() {
+    if (!hasChannel)
+      return role === 'admin'
+        ? t('先添加通知渠道', 'Connect a notification channel')
+        : t('请联系管理员添加通知渠道', 'Ask an administrator to add a notification channel')
+    if (!hasPolicy && write) return t('建立第一条通知策略', 'Set up a notification policy')
+    return isRule
+      ? t('尚未创建匹配规则', 'No alert rules yet')
+      : t('尚未创建通知策略', 'No notification policies yet')
+  }
   return (
     <>
       <Heading title={t('告警', 'Alerts')}>
-        {write &&
-          (isRule && hasPolicy ? (
-            <Button onClick={() => setRule(null)}>
-              <Plus />
-              {t('新建规则', 'New rule')}
-            </Button>
-          ) : hasChannel ? (
-            <Button onClick={() => setPolicy(null)}>
-              <Plus />
-              {t('新建策略', 'New policy')}
-            </Button>
-          ) : null)}
+        {write && (addRule || hasChannel) && (
+          <Button onClick={() => (addRule ? setRule(null) : setPolicy(null))}>
+            <Plus />
+            {addRule ? t('新建规则', 'New rule') : t('新建策略', 'New policy')}
+          </Button>
+        )}
       </Heading>
       <PageTabs
         value={tab}
@@ -75,16 +81,7 @@ export function Alerts() {
       <Failure error={error ?? enabled.error} />
       {empty ? (
         <section className="panel">
-          <Empty
-            icon={isRule ? <Bell /> : <Route />}
-            title={
-              !hasChannel
-                ? t('先添加通知渠道', 'Connect a notification channel')
-                : !hasPolicy
-                  ? t('建立第一条通知策略', 'Set up a notification policy')
-                  : t('尚未创建匹配规则', 'No alert rules yet')
-            }
-          >
+          <Empty icon={isRule ? <Bell /> : <Route />} title={emptyTitle()}>
             {!hasChannel && (
               <Button asChild variant="outline">
                 <Link to="/notifications">
@@ -98,12 +95,18 @@ export function Alerts() {
       ) : isRule ? (
         <div className="stack">
           {rules.data.map((item) => {
-            const policy = policies.data?.find((p) => p.id === item.policyId)
+            const policy = policyById.get(item.policyId)
+            const names = policy && channelsFor(policy.channelIds)
+            const count = item.monitorIds.length
+            const scope = item.tags.map((tag) => '#' + tag)
+            if (count) scope.push(t(count + ' 个监控', count === 1 ? '1 monitor' : count + ' monitors'))
             return (
               <section key={item.id} className="panel stack p-5">
                 <div className="spread">
                   <div className="row flex-wrap gap-3">
-                    <h2 className="title break-all">{item.name}</h2>
+                    <h2 className="title break-all" id={'rule-' + item.id}>
+                      {item.name}
+                    </h2>
                     <span
                       style={{ color: item.enabled ? 'var(--success)' : 'var(--muted-foreground)' }}
                       className="row gap-1.5 text-xs"
@@ -117,16 +120,20 @@ export function Alerts() {
                       <Button
                         variant="outline"
                         size="sm"
+                        aria-describedby={'rule-' + item.id}
                         disabled={enabled.isPending}
                         onClick={() => enabled.mutate(item)}
                       >
                         {item.enabled ? t('停用', 'Disable') : t('启用', 'Enable')}
                       </Button>
-                      <IconButton label={t('编辑规则', 'Edit rule')} onClick={() => setRule(item)}>
+                      <IconButton
+                        label={t('编辑规则', 'Edit rule') + ' · ' + item.name}
+                        onClick={() => setRule(item)}
+                      >
                         <Pencil />
                       </IconButton>
                       <IconButton
-                        label={t('删除规则', 'Delete rule')}
+                        label={t('删除规则', 'Delete rule') + ' · ' + item.name}
                         onClick={() => setRemove({ name: item.name, path: '/rules/' + item.id })}
                       >
                         <Trash2 />
@@ -137,24 +144,9 @@ export function Alerts() {
                 <div className="grid items-center gap-3 rounded-lg bg-muted p-4 sm:grid-cols-[1fr_auto_1fr_auto_1fr]">
                   <div className="min-w-0">
                     <p className="eyebrow">{t('匹配服务', 'Match')}</p>
-                    <p className="mt-1 break-words">
-                      {item.tags.length
-                        ? item.tags.map((tag) => '#' + tag).join(' ')
-                        : item.monitorIds.length
-                          ? item.monitorIds.length + t(' 个监控', ' monitors')
-                          : t('全局', 'Global')}
-                    </p>
+                    <p className="mt-1 break-words">{scope.join(' ') || t('全局', 'Global')}</p>
                     <p className="subtle">
-                      {item.severities
-                        .map(
-                          (s) =>
-                            ({
-                              Critical: t('严重', 'Critical'),
-                              Warning: t('警告', 'Warning'),
-                              Info: t('信息', 'Info'),
-                            })[s],
-                        )
-                        .join(' · ')}
+                      {item.severities.map((s) => severityLabels[s][lang]).join(' · ')}
                     </p>
                   </div>
                   <ChevronRight className="rotate-90 text-muted-foreground sm:rotate-0" size={16} />
@@ -172,8 +164,12 @@ export function Alerts() {
                   <ChevronRight className="rotate-90 text-muted-foreground sm:rotate-0" size={16} />
                   <div className="min-w-0">
                     <p className="eyebrow">{t('通知策略', 'Policy')}</p>
-                    <p className="mt-1 truncate">{policy?.name}</p>
-                    <p className="subtle truncate">{channelsFor(policy?.channelIds ?? [])}</p>
+                    <p className="mt-1 truncate" title={policy?.name}>
+                      {policy?.name ?? unavailable}
+                    </p>
+                    <p className="subtle truncate" title={names}>
+                      {names}
+                    </p>
                   </div>
                 </div>
               </section>
@@ -188,11 +184,14 @@ export function Alerts() {
                 <h2 className="title break-all">{item.name}</h2>
                 {write && (
                   <div className="row">
-                    <IconButton label={t('编辑策略', 'Edit policy')} onClick={() => setPolicy(item)}>
+                    <IconButton
+                      label={t('编辑策略', 'Edit policy') + ' · ' + item.name}
+                      onClick={() => setPolicy(item)}
+                    >
                       <Pencil />
                     </IconButton>
                     <IconButton
-                      label={t('删除策略', 'Delete policy')}
+                      label={t('删除策略', 'Delete policy') + ' · ' + item.name}
                       onClick={() => setRemove({ name: item.name, path: '/policies/' + item.id })}
                     >
                       <Trash2 />
@@ -200,15 +199,15 @@ export function Alerts() {
                   </div>
                 )}
               </div>
-              <div className="row flex-wrap text-[13px]">
-                <span className="flex items-center gap-2 break-words">
+              <div className="row flex-wrap text-[13px] [overflow-wrap:anywhere]">
+                <span className="row">
                   <Bell size={15} />
                   {channelsFor(item.channelIds)}
                 </span>
                 {item.escalations.map((step) => (
                   <span key={step.afterSec} className="row">
                     <ArrowRight size={14} />
-                    <span className="subtle">+{step.afterSec}s</span>
+                    <span className="subtle shrink-0">+{step.afterSec}s</span>
                     {channelsFor(step.channelIds)}
                   </span>
                 ))}
@@ -216,7 +215,10 @@ export function Alerts() {
               <div className="row flex-wrap">
                 {item.recovery && <span className="chip">{t('发送恢复通知', 'Recovery')}</span>}
                 <span className="chip">
-                  {t('最多 ' + item.maxAttempts + ' 次尝试', item.maxAttempts + ' attempts')}
+                  {t(
+                    '最多 ' + item.maxAttempts + ' 次尝试',
+                    item.maxAttempts === 1 ? '1 attempt' : item.maxAttempts + ' attempts',
+                  )}
                 </span>
                 {!!item.repeatSec && (
                   <span className="chip">
@@ -242,9 +244,9 @@ export function Alerts() {
         <PolicyEditor
           item={editingPolicy ?? undefined}
           channels={channels.data}
-          close={() => {
+          close={(saved) => {
             setPolicy(undefined)
-            setTab('policies')
+            if (saved) setTab('policies')
           }}
         />
       )}

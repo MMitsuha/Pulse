@@ -65,26 +65,22 @@ function MaintenanceDialog({
   const now = Date.now()
   const startsAt = Date.parse(start),
     endsAt = Date.parse(end)
-  const active = monitors.filter((m) => maintenanceAt(m.windows, now))
-  const targets = mode === 'end' ? active : monitors
+  const all = monitors.map((m) => ({ monitor: m, until: maintenanceAt(m.windows, now) }))
+  const active = all.filter(({ until }) => until !== null)
+  const targets = mode === 'end' ? active : all
+  const validTime = startsAt > now && endsAt > startsAt
   const repeat =
     mode === 'schedule' && frequency
       ? { frequency, count, offsetMin: -new Date(startsAt).getTimezoneOffset() }
       : undefined
   const series =
-    repeat &&
-    Number.isInteger(count) &&
-    count >= 2 &&
-    count <= maintenanceLimit &&
-    startsAt > now &&
-    endsAt > startsAt
+    repeat && validTime && Number.isInteger(count) && count >= 2 && count <= maintenanceLimit
       ? maintenanceSeries({ title, startsAt, endsAt }, repeat)
       : []
   const valid =
     mode === 'end'
       ? !!active.length
-      : !!title.trim() &&
-        (mode === 'now' || (startsAt > now && endsAt > startsAt && (!repeat || !!series.length)))
+      : !!title.trim() && (mode === 'now' || (validTime && (!repeat || !!series.length)))
   const save = useMutation({
     mutationFn: (command: MonitorBatch) =>
       request<{ affected: number }>('/monitors/bulk', 'POST', command),
@@ -109,7 +105,7 @@ function MaintenanceDialog({
         onSubmit={(event) => {
           event.preventDefault()
           if (!valid || save.isPending) return
-          const ids = targets.map((m) => m.id)
+          const ids = targets.map(({ monitor }) => monitor.id)
           save.mutate(
             mode === 'end'
               ? { ids, action: 'end-maintenance' }
@@ -147,25 +143,20 @@ function MaintenanceDialog({
               <span className="text-muted-foreground">({targets.length})</span>
             </h3>
             <ul className="max-h-28 divide-y overflow-auto rounded-lg border">
-              {targets.map((m) => {
-                const until = maintenanceAt(m.windows, now)
-                return (
-                  <li key={m.id} className="row justify-between px-3 py-2 text-[13px]">
-                    <span className="min-w-0 [overflow-wrap:anywhere]">{m.name}</span>
-                    {m.status === 'PAUSED' ? (
-                      <span className="shrink-0 text-xs text-muted-foreground">
-                        {t('已暂停', 'Paused')}
-                      </span>
-                    ) : (
-                      !!until && (
-                        <span className="text-right text-xs text-muted-foreground">
-                          {t('维护至 ', 'Until ') + time(until)}
-                        </span>
-                      )
-                    )}
-                  </li>
-                )
-              })}
+              {targets.map(({ monitor, until }) => (
+                <li key={monitor.id} className="row justify-between px-3 py-2 text-[13px]">
+                  <span className="min-w-0 [overflow-wrap:anywhere]">{monitor.name}</span>
+                  {monitor.status === 'PAUSED' ? (
+                    <span className="shrink-0 text-xs text-muted-foreground">
+                      {t('已暂停', 'Paused')}
+                    </span>
+                  ) : until !== null ? (
+                    <span className="text-right text-xs text-muted-foreground">
+                      {t('维护至 ', 'Until ') + time(until)}
+                    </span>
+                  ) : null}
+                </li>
+              ))}
             </ul>
           </section>
           {mode !== 'end' && (
@@ -212,15 +203,13 @@ function MaintenanceDialog({
                       />
                     </Field>
                   </div>
-                  {start &&
-                    end &&
-                    (!Number.isFinite(startsAt) || startsAt <= now || endsAt <= startsAt) && (
-                      <p role="alert" className="text-[13px] text-destructive">
-                        {startsAt <= now
-                          ? t('请选择未来的开始时间。', 'Choose a future start time.')
-                          : t('结束时间必须晚于开始时间。', 'End must be after start.')}
-                      </p>
-                    )}
+                  {start && end && !validTime && (
+                    <p role="alert" className="text-[13px] text-destructive">
+                      {startsAt > now
+                        ? t('结束时间必须晚于开始时间。', 'End must be after start.')
+                        : t('请选择未来的开始时间。', 'Choose a future start time.')}
+                    </p>
+                  )}
                   <div className="grid-fields">
                     <Field label={t('重复频率', 'Repeat')}>
                       <select

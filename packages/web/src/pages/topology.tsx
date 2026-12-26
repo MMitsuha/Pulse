@@ -5,9 +5,25 @@ import { maintenanceAt, type Monitor } from '@pulse/types'
 import { Heading, Failure, Empty, Loading, CheckBox } from '../components/common'
 import { Button } from '../components/ui/button'
 import { State, statusInfo } from '../components/monitor-status'
-import { useData } from '../lib/api'
+import { canKeepData, useData } from '../lib/api'
+import { downstream, downstreamIndex } from '../lib/dependencies'
 import { useI18n } from '../lib/i18n'
 import { downloadFile } from '../lib/download'
+
+// Use the same font and available width as the exported SVG. Character counts
+// alone cannot predict the width of mixed CJK and Latin labels.
+const font = 'system-ui, -apple-system, sans-serif'
+const measure = document.createElement('canvas').getContext('2d')!
+function fitLabel(text: string, size: number, width: number) {
+  measure.font = `${size}px ${font}`
+  if (measure.measureText(text).width <= width) return text
+  let prefix = ''
+  for (const char of text) {
+    if (measure.measureText(prefix + char + '…').width > width) break
+    prefix += char
+  }
+  return prefix + '…'
+}
 
 export function Topology() {
   const { t, lang } = useI18n()
@@ -18,9 +34,9 @@ export function Topology() {
   const [zoom, setZoom] = useState(1)
   const [exportError, setError] = useState(false)
   const svg = useRef<SVGSVGElement>(null)
-  if (!data) return error ? <Failure error={error} /> : <Loading />
+  if (!data || !canKeepData(error)) return error ? <Failure error={error} /> : <Loading />
   const index = new Map(data.map((m) => [m.id, m]))
-  const downstream = new Map<string, string[]>()
+  const children = downstreamIndex(data)
   const rank = new Map<string, number>()
   const left = new Map<string, number>()
   const queue: string[] = []
@@ -28,32 +44,24 @@ export function Topology() {
     const deps = m.dependsOn ?? []
     left.set(m.id, deps.length)
     if (!deps.length) queue.push(m.id)
-    for (const parent of deps) {
-      const list = downstream.get(parent) ?? []
-      list.push(m.id)
-      downstream.set(parent, list)
-    }
   }
   for (const id of queue) {
-    for (const child of downstream.get(id) ?? []) {
+    for (const child of children.get(id) ?? []) {
       rank.set(child, Math.max(rank.get(child) ?? 0, (rank.get(id) ?? 0) + 1))
       left.set(child, left.get(child)! - 1)
       if (!left.get(child)) queue.push(child)
     }
   }
   const now = Date.now()
-  const blocked = (m: Monitor) =>
-    (m.dependsOn ?? []).filter((id) => {
-      const up = index.get(id)
-      return up?.status === 'DOWN' && !maintenanceAt(up.windows, now)
-    })
+  const unavailable = (id: string) => {
+    const up = index.get(id)
+    return up?.status === 'DOWN' && !maintenanceAt(up.windows, now)
+  }
   const active = index.get(selected)
-  const impact = new Set<string>()
-  if (active) for (const child of downstream.get(active.id) ?? []) impact.add(child)
-  for (const id of impact) for (const child of downstream.get(id) ?? []) impact.add(child)
+  const impact = downstream(children, [selected])
   const groups = [...new Set(data.map((m) => m.group))]
   const visible = data.filter(
-    (m) => !hidden.includes(m.group) && (isolated || m.dependsOn?.length || downstream.has(m.id)),
+    (m) => !hidden.includes(m.group) && (isolated || m.dependsOn?.length || children.has(m.id)),
   )
   const columns = new Map<number, Monitor[]>()
   for (const m of visible) {
@@ -90,10 +98,6 @@ export function Topology() {
     } catch {
       setError(true)
     }
-  }
-  const short = (s: string) => {
-    const chars = Array.from(s)
-    return chars.length > 21 ? chars.slice(0, 21).join('') + '…' : s
   }
   const links = (ids: string[]) => (
     <div className="row flex-wrap">
@@ -195,7 +199,7 @@ export function Topology() {
             {impact.size}
           </p>
           {links([...impact])}
-          {!!blocked(active).length && (
+          {active.dependsOn?.some(unavailable) && (
             <p className="text-[var(--warn)]">
               {t('上游故障，自动故障通知暂缓', 'Upstream outage. Automatic alerts deferred.')}
             </p>
@@ -211,109 +215,93 @@ export function Topology() {
           )}
         />
       ) : (
-        <div className="panel max-h-[70vh] overflow-auto">
+        <div className="panel max-h-[70vh] overflow-auto bg-[#151924]">
           <div style={{ width: width * zoom, height: height * zoom }}>
-            <div style={{ transform: 'scale(' + zoom + ')', transformOrigin: '0 0' }}>
-              <svg
-                ref={svg}
-                width={width}
-                height={height}
-                fontFamily="system-ui, -apple-system, sans-serif"
-                viewBox={'0 0 ' + width + ' ' + height}
-                xmlns="http://www.w3.org/2000/svg"
-              >
-                <rect width={width} height={height} fill="#151924" />
-                <defs>
-                  <marker id="pointer" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
-                    <path d="M0,0 L6,3 L0,6" fill="#94a3b8" />
-                  </marker>
-                </defs>
-                {visible.flatMap((m) =>
-                  (m.dependsOn ?? []).map((id) => {
-                    const up = positions.get(id),
-                      end = positions.get(m.id)!
-                    if (!up) return null
-                    const x = up.x + 224,
-                      y = up.y + 40
-                    return (
-                      <path
-                        key={id + m.id}
-                        d={
-                          'M' +
-                          x +
-                          ' ' +
-                          y +
-                          ' C' +
-                          (x + 48) +
-                          ' ' +
-                          y +
-                          ' ' +
-                          (end.x - 48) +
-                          ' ' +
-                          (end.y + 40) +
-                          ' ' +
-                          (end.x - 3) +
-                          ' ' +
-                          (end.y + 40)
-                        }
-                        stroke={
-                          blocked(m).includes(id)
-                            ? '#fb7185'
-                            : id === selected || impact.has(id)
-                              ? '#a5b4fc'
-                              : '#65738a'
-                        }
-                        strokeWidth="2"
-                        fill="none"
-                        markerEnd="url(#pointer)"
-                      />
-                    )
-                  }),
-                )}
-                {visible.map((m) => {
-                  const { x, y } = positions.get(m.id)!
-                  const color = statusInfo[m.status].bar
+            <svg
+              ref={svg}
+              className="size-full"
+              width={width}
+              height={height}
+              fontFamily={font}
+              viewBox={`0 0 ${width} ${height}`}
+              xmlns="http://www.w3.org/2000/svg"
+            >
+              <rect width={width} height={height} fill="#151924" />
+              <defs>
+                <marker id="pointer" markerWidth="7" markerHeight="7" refX="6" refY="3" orient="auto">
+                  <path d="M0,0 L6,3 L0,6" fill="#94a3b8" />
+                </marker>
+              </defs>
+              {visible.flatMap((m) =>
+                (m.dependsOn ?? []).map((id) => {
+                  const up = positions.get(id),
+                    end = positions.get(m.id)!
+                  if (!up) return null
+                  const x = up.x + 224
+                  const y = up.y + 40
+                  const endY = end.y + 40
                   return (
-                    <g
-                      key={m.id}
-                      transform={'translate(' + x + ',' + y + ')'}
-                      tabIndex={0}
-                      role="button"
-                      aria-label={m.name}
-                      style={{ cursor: 'pointer' }}
-                      onClick={() => setSelected(m.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault()
-                          setSelected(m.id)
-                        }
-                      }}
-                    >
-                      <title>{m.group ? m.name + ' · ' + m.group : m.name}</title>
-                      <rect
-                        width="224"
-                        height="80"
-                        rx="10"
-                        fill={impact.has(m.id) ? '#312e56' : '#222a39'}
-                        stroke={selected === m.id ? '#c4b5fd' : m.status === 'DOWN' ? color : '#475569'}
-                        strokeWidth={selected === m.id ? 3 : 1}
-                      />
-                      <circle cx="16" cy="19" r="5" fill={color} />
-                      <text x="29" y="24" fill="white" fontSize="13">
-                        {short(m.name)}
-                      </text>
-                      <text x="13" y="46" fill="#b4c1d5" fontSize="12">
-                        {short(m.group || m.provider)}
-                      </text>
-                      <text x="13" y="67" fill={color} fontSize="12">
-                        {statusInfo[m.status][lang]}{' '}
-                        {blocked(m).length ? t(' · 暂缓告警', ' · Deferred') : ''}
-                      </text>
-                    </g>
+                    <path
+                      key={id + m.id}
+                      d={`M${x} ${y} C${x + 48} ${y} ${end.x - 48} ${endY} ${end.x - 3} ${endY}`}
+                      stroke={
+                        unavailable(id)
+                          ? '#fb7185'
+                          : id === selected || impact.has(id)
+                            ? '#a5b4fc'
+                            : '#65738a'
+                      }
+                      strokeWidth="2"
+                      fill="none"
+                      markerEnd="url(#pointer)"
+                    />
                   )
-                })}
-              </svg>
-            </div>
+                }),
+              )}
+              {visible.map((m) => {
+                const { x, y } = positions.get(m.id)!
+                const color = statusInfo[m.status].bar
+                return (
+                  <g
+                    key={m.id}
+                    transform={`translate(${x},${y})`}
+                    tabIndex={0}
+                    role="button"
+                    aria-label={m.name}
+                    aria-pressed={selected === m.id}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() => setSelected(m.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        setSelected(m.id)
+                      }
+                    }}
+                  >
+                    <title>{m.group ? m.name + ' · ' + m.group : m.name}</title>
+                    <rect
+                      width="224"
+                      height="80"
+                      rx="10"
+                      fill={impact.has(m.id) ? '#312e56' : '#222a39'}
+                      stroke={selected === m.id ? '#c4b5fd' : m.status === 'DOWN' ? color : '#475569'}
+                      strokeWidth={selected === m.id ? 3 : 1}
+                    />
+                    <circle cx="16" cy="19" r="5" fill={color} />
+                    <text x="29" y="24" fill="white" fontSize="13">
+                      {fitLabel(m.name, 13, 183)}
+                    </text>
+                    <text x="13" y="46" fill="#b4c1d5" fontSize="12">
+                      {fitLabel(m.group || m.provider, 12, 199)}
+                    </text>
+                    <text x="13" y="67" fill={color} fontSize="12">
+                      {statusInfo[m.status][lang]}{' '}
+                      {m.dependsOn?.some(unavailable) && t(' · 暂缓告警', ' · Deferred')}
+                    </text>
+                  </g>
+                )
+              })}
+            </svg>
           </div>
         </div>
       )}

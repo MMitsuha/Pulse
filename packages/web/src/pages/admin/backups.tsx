@@ -1,6 +1,6 @@
 import { downloadFile } from '../../lib/download'
 import { useState } from 'react'
-import { Download, FileLock2, HardDriveUpload, LoaderCircle, Upload } from 'lucide-react'
+import { Download, FileLock2, HardDriveUpload, Upload } from 'lucide-react'
 import { CheckBox, Failure, Field, FormActions, Modal } from '../../components/common'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
@@ -84,18 +84,15 @@ function BackupDialog({
   done: (status: Restored | 'exported') => void
 }) {
   const { t } = useI18n()
-  const action = useSubmission()
+  const action = useSubmission(onClose)
   const [authorized, setAuthorized] = useState(false)
   const [confirm, setConfirm] = useState(false)
-  const close = () => {
-    if (!action.pending) onClose()
-  }
   const title = restoring
     ? t('恢复备份', 'Restore backup')
     : t('导出加密备份', 'Export encrypted backup')
   return (
     <Modal
-      onClose={close}
+      onClose={action.dismiss}
       title={title}
       description={
         restoring
@@ -157,6 +154,8 @@ function BackupDialog({
           form.reset()
           done(status)
           void invalidate(
+            '/agents',
+            '/monitor-templates',
             '/monitors',
             '/overview',
             '/history',
@@ -230,23 +229,17 @@ function BackupDialog({
           )}
         </fieldset>
         <BackupError error={action.error} />
-        {restoring ? (
-          <div className="row justify-end border-t pt-4">
-            <Button type="button" variant="outline" onClick={close} disabled={action.pending}>
-              {t('取消', 'Cancel')}
-            </Button>
-            <Button type="submit" disabled={!authorized || !confirm || action.pending}>
-              {action.pending && <LoaderCircle className="animate-spin" />}
-              {t('确认恢复', 'Confirm restore')}
-            </Button>
-          </div>
-        ) : (
+        <fieldset className="min-w-0" disabled={action.pending}>
           <FormActions
-            onClose={close}
+            className="mt-0"
+            onClose={action.dismiss}
             pending={action.pending}
-            label={t('加密并下载', 'Encrypt and download')}
+            disabled={restoring && (!authorized || !confirm)}
+            label={
+              restoring ? t('确认恢复', 'Confirm restore') : t('加密并下载', 'Encrypt and download')
+            }
           />
-        )}
+        </fieldset>
       </form>
     </Modal>
   )
@@ -258,7 +251,7 @@ function RestoreSummary({ data }: { data: Restored }) {
     ...(data.agents ? [[t('服务器', 'Servers'), data.agents]] : []),
     [t('监控', 'Monitors'), data.monitors],
     [t('通知渠道', 'Channels'), data.channels],
-    [t('模板', 'Templates'), data.templates],
+    [t('消息模板', 'Message templates'), data.templates],
     [t('告警规则', 'Rules'), data.rules],
     [t('通知策略', 'Policies'), data.policies],
     [t('状态页', 'Status pages'), data.pages],
@@ -356,8 +349,8 @@ export function Backups() {
           <dt className="font-medium">{t('备份范围', 'Included')}</dt>
           <dd className="subtle">
             {t(
-              '监控与维护窗口、告警规则与通知策略、模板、渠道及凭据、插件设置、状态页。',
-              'Monitors, maintenance windows, alert rules, notification policies, templates, channels, credentials, plugin settings and status pages.',
+              '服务器配置、监控及其模板、维护窗口、告警规则与通知策略、消息模板、渠道及凭据、插件设置、状态页。',
+              'Server settings, monitors, monitor templates, maintenance windows, alert rules, notification policies, message templates, channels, credentials, plugin settings and status pages.',
             )}
           </dd>
         </div>
@@ -365,8 +358,8 @@ export function Backups() {
           <dt className="font-medium">{t('排除项', 'Excluded')}</dt>
           <dd className="subtle">
             {t(
-              '用户、会话、API 令牌、心跳密钥、历史记录、插件代码和实例主密钥。',
-              'Users, sessions, API tokens, heartbeat keys, history, plugin code and the instance master key.',
+              '用户、会话、API 令牌、服务器令牌、心跳密钥、地域探针注册与令牌、历史记录、插件代码和实例主密钥。',
+              'Users, sessions, API and agent tokens, heartbeat keys, regional probe registrations and tokens, history, plugin code and the instance master key.',
             )}
           </dd>
         </div>

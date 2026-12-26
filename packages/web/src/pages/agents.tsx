@@ -2,8 +2,8 @@ import { useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useMutation } from '@tanstack/react-query'
 import { Server, Plus, RefreshCw } from 'lucide-react'
-import type { Agent, Resource, MonitorSaved } from '@pulse/types'
-import { useData, request, invalidate, useUser } from '../lib/api'
+import type { Agent, Localized, Resource, MonitorSaved } from '@pulse/types'
+import { canKeepData, useData, request, invalidate, useUser } from '../lib/api'
 import { useI18n } from '../lib/i18n'
 import {
   Heading,
@@ -17,9 +17,16 @@ import {
   CopyValue,
 } from '../components/common'
 import { DeleteItem } from '../components/confirm'
-import { State } from '../components/monitor-status'
+import { State, statusInfo } from '../components/monitor-status'
 import { Button } from '../components/ui/button'
 import { Input } from '../components/ui/input'
+
+const changes: Record<string, Localized> = {
+  ...statusInfo,
+  discovered: { zh: '新发现', en: 'Discovered' },
+  missing: { zh: '已消失', en: 'Missing' },
+  restarted: { zh: '已重启', en: 'Restarted' },
+}
 
 function Registration({ item, close }: { item?: Agent; close: () => void }) {
   const { t } = useI18n()
@@ -38,13 +45,11 @@ function Registration({ item, close }: { item?: Agent; close: () => void }) {
       if (!r.token) close()
     },
   })
+  function dismiss() {
+    if (!save.isPending) close()
+  }
   return (
-    <Modal
-      title={t('服务器连接', 'Agent connection')}
-      onClose={() => {
-        if (!save.isPending) close()
-      }}
-    >
+    <Modal title={t('服务器连接', 'Agent connection')} onClose={dismiss}>
       {save.data?.token ? (
         <>
           <p>
@@ -64,11 +69,11 @@ function Registration({ item, close }: { item?: Agent; close: () => void }) {
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            save.mutate(new FormData(e.currentTarget))
+            if (!save.isPending) save.mutate(new FormData(e.currentTarget))
           }}
         >
           <Field label={t('服务器名称', 'Host name')}>
-            <Input name="name" maxLength={80} required defaultValue={item?.name} />
+            <Input name="name" maxLength={80} required pattern=".*\S.*" defaultValue={item?.name} />
           </Field>
           <Field label={t('上报间隔（秒）', 'Report interval (s)')}>
             <Input
@@ -103,7 +108,7 @@ function Registration({ item, close }: { item?: Agent; close: () => void }) {
             </Button>
           )}
           <Failure error={save.error} />
-          <FormActions onClose={close} pending={save.isPending} />
+          <FormActions onClose={dismiss} pending={save.isPending} />
         </form>
       )}
     </Modal>
@@ -119,7 +124,9 @@ function Usage({ label, pct, value }: { label: string; pct?: number; value?: str
   return (
     <div className="min-w-0 rounded-lg border p-3">
       <div className="spread text-xs">
-        <span className="truncate">{label}</span>
+        <span className="truncate" title={label}>
+          {label}
+        </span>
         <strong>{pct == null ? '—' : pct + '%'}</strong>
       </div>
       <div className="my-2 h-1.5 overflow-hidden rounded bg-muted">
@@ -131,12 +138,16 @@ function Usage({ label, pct, value }: { label: string; pct?: number; value?: str
           }}
         />
       </div>
-      <p className="subtle truncate">{value}</p>
+      {value && (
+        <p className="subtle truncate" title={value}>
+          {value}
+        </p>
+      )}
     </div>
   )
 }
 function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remove: () => void }) {
-  const { t, time, duration } = useI18n(),
+  const { t, time, duration, lang } = useI18n(),
     admin = useUser().role === 'admin'
   const [q, setQ] = useState(''),
     [kind, setKind] = useState('')
@@ -155,12 +166,13 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
     onSuccess: () => invalidate('/agents', '/monitors'),
   })
   const h = a.snapshot?.host
-  const resources =
-    a.snapshot?.resources.filter(
-      (r) =>
-        (!kind || kind === r.kind) &&
-        [r.name, r.key, r.detail, r.group].join(' ').toLowerCase().includes(q.toLowerCase()),
-    ) ?? []
+  const all = a.snapshot?.resources ?? []
+  const query = q.trim().toLowerCase()
+  const resources = all.filter(
+    (r) =>
+      (!kind || kind === r.kind) &&
+      (!query || [r.name, r.key, r.detail, r.group].join(' ').toLowerCase().includes(query)),
+  )
   function action(r?: Resource) {
     const id = a.bindings[r?.key ?? 'host']
     return id ? (
@@ -174,11 +186,13 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
     )
   }
   return (
-    <section className="stack panel p-4 sm:p-5">
+    <section className="stack panel p-4 sm:p-5" aria-labelledby={'host-' + a.id}>
       <div className="spread">
         <div className="row min-w-0">
           <Server size={19} />
-          <h2 className="title truncate">{a.name}</h2>
+          <h2 id={'host-' + a.id} className="title truncate" title={a.name}>
+            {a.name}
+          </h2>
           <State status={!a.reportedAt ? 'PENDING' : a.online ? 'UP' : 'DOWN'} />
         </div>
         <div className="row flex-wrap">
@@ -195,19 +209,21 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
           )}
         </div>
       </div>
-      <div className="subtle break-all">
-        ID · {a.id} · {time(a.reportedAt)} · {a.intervalSec}s{' '}
-        {a.autoSync && t(' · 自动发现', ' · Auto-sync')}
+      <div className="subtle flex flex-wrap gap-x-3">
+        <span className="[overflow-wrap:anywhere]">ID · {a.id}</span>
+        <span>
+          {time(a.reportedAt)} · {a.intervalSec}s{a.autoSync && t(' · 自动发现', ' · Auto-sync')}
+        </span>
       </div>
       <Failure error={add.error} />
-      {!h ? (
+      {!h || a.reportedAt === null ? (
         <p className="subtle">{t('等待首次上报', 'Waiting for first report')}</p>
       ) : (
         <>
-          <p className="break-all">
+          <p className="[overflow-wrap:anywhere]">
             {h.hostname} · {h.platform}
             {h.release ? ' ' + h.release : ''} ·{' '}
-            {t('启动于 ', 'Booted ') + time(a.reportedAt! - h.uptimeSec * 1000)} ·{' '}
+            {t('启动于 ', 'Booted ') + time(a.reportedAt - h.uptimeSec * 1000)} ·{' '}
             {duration(h.uptimeSec * 1000)}
           </p>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -216,7 +232,7 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
               pct={h.cpu}
               value={
                 [
-                  h.cores != null ? h.cores + ' cores' : '',
+                  h.cores != null ? h.cores + t(' 核', h.cores === 1 ? ' core' : ' cores') : '',
                   h.temperature != null ? h.temperature + ' °C' : '',
                 ]
                   .filter(Boolean)
@@ -224,7 +240,7 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
               }
             />
             <Usage label={t('内存', 'Memory')} pct={h.memory} value={bytes(h.memoryBytes)} />
-            {h.swap != null && <Usage label="Swap" pct={h.swap} />}
+            {h.swap != null && <Usage label={t('交换空间', 'Swap')} pct={h.swap} />}
             {h.disks?.map((d) => (
               <Usage
                 key={d.mount}
@@ -240,7 +256,7 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
             {t('磁盘读 / 写', 'Disk read / write')} {bytes(h.diskRead)} / {bytes(h.diskWrite)}
           </p>
           {!!a.snapshot?.errors?.length && (
-            <p className="text-[var(--warn)]">
+            <p className="text-[var(--warn)] [overflow-wrap:anywhere]">
               {t('部分采集失败', 'Partial collection')} · {a.snapshot.errors.join(', ')}
             </p>
           )}
@@ -248,6 +264,7 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
             <div className="row flex-wrap">
               <Input
                 type="search"
+                aria-label={t('搜索资源', 'Search resources')}
                 placeholder={t('搜索资源', 'Search resources')}
                 className="max-w-52"
                 value={q}
@@ -265,7 +282,16 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
                 <option value="systemd">systemd</option>
               </select>
             </div>
-            <span className="subtle">{resources.length}</span>
+            <span className="subtle" role="status">
+              {resources.length
+                ? t(
+                    `${resources.length} 项资源`,
+                    `${resources.length} ${resources.length === 1 ? 'resource' : 'resources'}`,
+                  )
+                : all.length
+                  ? t('未找到匹配的资源', 'No matching resources')
+                  : t('暂无资源', 'No resources yet')}
+            </span>
           </div>
           <div className="divide-y">
             {resources.slice(0, limit).map((r) => (
@@ -273,9 +299,11 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
                 <div className="min-w-0 flex-1 basis-52">
                   <p className="row">
                     <State status={r.status} />
-                    <strong className="truncate">{r.name}</strong>
+                    <strong className="truncate" title={r.name}>
+                      {r.name}
+                    </strong>
                   </p>
-                  <p className="subtle mt-1 break-all">
+                  <p className="subtle mt-1 [overflow-wrap:anywhere]">
                     {r.key} · {r.detail}
                   </p>
                   <p className="subtle">
@@ -309,7 +337,7 @@ function Host({ agent: a, edit, remove }: { agent: Agent; edit: () => void; remo
               </summary>
               {a.events.map((e, i) => (
                 <p className="subtle break-all" key={i}>
-                  {time(e.at)} · {e.name} · {e.change}
+                  {time(e.at)} · {e.name} · {changes[e.change]?.[lang] ?? e.change}
                 </p>
               ))}
             </details>
@@ -324,7 +352,9 @@ export function Agents() {
     user = useUser()
   const [editing, setEditing] = useState<Agent | null>()
   const [deleting, setDeleting] = useState<Agent>()
-  const { data, error, refetch } = useData<Agent[]>('/agents', user.role !== 'viewer', 15000)
+  const query = useData<Agent[]>('/agents', user.role !== 'viewer', 15000)
+  const data = canKeepData(query.error) ? query.data : undefined
+  const admin = user.role === 'admin'
   if (user.role === 'viewer') return <p>{t('没有权限', 'Permission denied')}</p>
   return (
     <>
@@ -335,20 +365,20 @@ export function Agents() {
           'Read-only inventory of hosts and authorized resources',
         )}
       >
-        <Button variant="outline" onClick={() => void refetch()}>
-          <RefreshCw />
+        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <RefreshCw className={query.isFetching ? 'animate-spin' : ''} />
           {t('刷新', 'Refresh')}
         </Button>
-        {user.role === 'admin' && (
+        {admin && (
           <Button onClick={() => setEditing(null)}>
             <Plus />
             {t('添加服务器', 'Add server')}
           </Button>
         )}
       </Heading>
-      <Failure error={error} />
+      <Failure error={query.error} />
       {!data ? (
-        !error && <Loading />
+        !query.error && <Loading />
       ) : data.length ? (
         data.map((a) => (
           <Host key={a.id} agent={a} edit={() => setEditing(a)} remove={() => setDeleting(a)} />
@@ -357,16 +387,20 @@ export function Agents() {
         <Empty
           icon={<Server />}
           title={t('尚未连接服务器', 'No connected servers')}
-          description={t(
-            '添加服务器并在对应主机上运行 Pulse Agent。',
-            'Add a server and run Pulse Agent on that host.',
-          )}
+          description={
+            admin
+              ? t(
+                  '添加服务器并在对应主机上运行 Pulse Agent。',
+                  'Add a server and run Pulse Agent on that host.',
+                )
+              : t('请联系管理员添加服务器。', 'Ask an admin to add a server.')
+          }
         />
       )}
-      {editing !== undefined && (
+      {admin && editing !== undefined && (
         <Registration item={editing ?? undefined} close={() => setEditing(undefined)} />
       )}
-      {deleting && (
+      {admin && deleting && (
         <DeleteItem
           name={deleting.name}
           path={'/agents/' + deleting.id}

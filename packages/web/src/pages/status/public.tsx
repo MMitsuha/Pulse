@@ -26,24 +26,21 @@ function phase(n: StatusNotice, now: number): 'scheduled' | 'active' | 'closed' 
 function Summary({ page }: { page: PublicStatusPage }) {
   const { t } = useI18n()
   const services = page.groups.flatMap((g) => g.services)
-  const live = page.notices.filter((n) => phase(n, page.asOf) === 'active')
-  const down = services.some((s) => s.status === 'DOWN')
-  const incident =
-    live.some((n) => n.kind === 'incident') ||
-    services.some((s) => s.incidents.some((i) => i.endsAt === null))
-  const maintenance =
-    live.some((n) => n.kind === 'maintenance') || services.some((s) => s.status === 'MAINTENANCE')
-  const has = (status: Status) => services.some((s) => s.status === status)
+  const statuses = new Set(services.map((s) => s.status))
+  const active = new Set(page.notices.filter((n) => phase(n, page.asOf) === 'active').map((n) => n.kind))
+  if (!services.length && !active.size) return null
   function overall(): [Status, string] {
-    if (down) return ['DOWN', t('服务出现中断', 'Service disruption')]
-    if (incident) return ['DEGRADED', t('存在进行中的故障', 'Incident in progress')]
-    if (has('DEGRADED')) return ['DEGRADED', t('部分服务性能下降', 'Degraded service performance')]
-    if (maintenance) return ['MAINTENANCE', t('正在维护', 'Maintenance in progress')]
-    if (has('PENDING')) return ['PENDING', t('等待检测结果', 'Awaiting check results')]
-    if (has('PAUSED')) return ['PAUSED', t('有服务暂停检测', 'Some checks are paused')]
+    if (statuses.has('DOWN')) return ['DOWN', t('服务出现中断', 'Service disruption')]
+    if (active.has('incident') || services.some((s) => s.incidents.some((i) => i.endsAt === null)))
+      return ['DEGRADED', t('存在进行中的故障', 'Incident in progress')]
+    if (statuses.has('DEGRADED'))
+      return ['DEGRADED', t('部分服务性能下降', 'Degraded service performance')]
+    if (active.has('maintenance') || statuses.has('MAINTENANCE'))
+      return ['MAINTENANCE', t('正在维护', 'Maintenance in progress')]
+    if (statuses.has('PENDING')) return ['PENDING', t('等待检测结果', 'Awaiting check results')]
+    if (statuses.has('PAUSED')) return ['PAUSED', t('有服务暂停检测', 'Some checks are paused')]
     return ['UP', t('所有服务运行正常', 'All systems operational')]
   }
-  if (!services.length && !live.length) return null
   const [status, label] = overall()
   const { icon: Icon, color, bg } = statusInfo[status]
   const up = services.filter((s) => s.status === 'UP').length
@@ -165,7 +162,7 @@ function Services({ page }: { page: PublicStatusPage }) {
           </h3>
           <div className="divide-y">
             {group.services.map((service, index) => (
-              <ServiceRow key={index} service={service} asOf={page.asOf} />
+              <ServiceRow key={`${index}-${service.name}`} service={service} asOf={page.asOf} />
             ))}
           </div>
         </section>

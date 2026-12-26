@@ -7,7 +7,7 @@ import type {
   ResponsePercentiles,
   ServiceReport,
 } from '@pulse/types'
-import { dailyRetentionMs, history, source } from './window'
+import { dailyRetentionMs, history, samplesByMonitor } from './window'
 
 const monthSchema = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/)
 const targetSchema = z
@@ -56,13 +56,10 @@ export async function monthlyReport(
   // Closed months exclude midnight on the first of the next month. A live
   // report includes checks completed exactly at the read clock, like history.
   const asOf = inProgress ? now : to - 1
-  const { sql, args } = source({ from }, asOf)
+  const { sql, args } = samplesByMonitor({ from }, asOf)
   const monitors = await q.all<MonitorRow>(
     `SELECT m.id,m.name,m.created_at,COALESCE(s.samples,0) AS samples,COALESCE(s.successes,0) AS successes
-     FROM monitors m LEFT JOIN (
-       SELECT monitor_id,SUM(samples) AS samples,SUM(successes) AS successes
-       FROM (${sql}) b GROUP BY monitor_id
-     ) s ON m.id=s.monitor_id WHERE m.created_at<=? ORDER BY m.name,m.id`,
+     FROM monitors m LEFT JOIN (${sql}) s ON m.id=s.monitor_id WHERE m.created_at<=? ORDER BY m.name,m.id`,
     [...args, asOf],
   )
   const incidents = await q.all<IncidentRow>(

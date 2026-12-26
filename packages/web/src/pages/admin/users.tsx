@@ -3,18 +3,15 @@ import { History, Trash2, UserPlus } from 'lucide-react'
 import { accountSchema, type AuditEntry, type Role, type User } from '@pulse/types'
 import { Empty, Failure, Field, FormActions, IconButton, Loading, Modal } from '../../components/common'
 import { Button } from '../../components/ui/button'
-import { Input } from '../../components/ui/input'
+import { Input, SearchBox } from '../../components/ui/input'
 import { ApiError, invalidate, request, useData, useUser } from '../../lib/api'
-import { useI18n } from '../../lib/i18n'
-import { ConfirmRemoval, Refresh, RoleBadge, SearchBox, useSubmission } from './common'
+import { roleLabels, useI18n } from '../../lib/i18n'
+import { ConfirmRemoval, Refresh, RoleBadge, useSubmission } from './common'
 
 function CreateUser({ onClose }: { onClose: () => void }) {
-  const { t } = useI18n()
-  const action = useSubmission()
+  const { t, lang } = useI18n()
+  const action = useSubmission(onClose)
   const [role, setRole] = useState<Role>('viewer')
-  const close = () => {
-    if (!action.pending) onClose()
-  }
   const description = {
     viewer: t('只能查看监控和故障等数据。', 'Can view monitoring and incident data.'),
     operator: t(
@@ -31,7 +28,7 @@ function CreateUser({ onClose }: { onClose: () => void }) {
     'Use 2 to 64 letters, numbers or the characters _ . @ -',
   )
   return (
-    <Modal title={t('创建用户', 'Create user')} onClose={close}>
+    <Modal title={t('创建用户', 'Create user')} onClose={action.dismiss}>
       <form
         className="stack"
         onSubmit={action.submit(async (fields) => {
@@ -75,14 +72,20 @@ function CreateUser({ onClose }: { onClose: () => void }) {
           </Field>
           <Field label={t('角色', 'Role')} hint={description[role]}>
             <select className="control" value={role} onChange={(e) => setRole(e.target.value as Role)}>
-              <option value="viewer">{t('只读用户', 'Viewer')}</option>
-              <option value="operator">{t('运维人员', 'Operator')}</option>
-              <option value="admin">{t('管理员', 'Admin')}</option>
+              {Object.entries(roleLabels).map(([id, label]) => (
+                <option key={id} value={id}>
+                  {label[lang]}
+                </option>
+              ))}
             </select>
           </Field>
         </fieldset>
         <Failure error={action.error} />
-        <FormActions onClose={close} pending={action.pending} label={t('创建用户', 'Create user')} />
+        <FormActions
+          onClose={action.dismiss}
+          pending={action.pending}
+          label={t('创建用户', 'Create user')}
+        />
       </form>
     </Modal>
   )
@@ -118,7 +121,10 @@ export function Users() {
         <ul className="divide-y px-5">
           {data.map((user) => (
             <li key={user.id} className="row gap-3 py-4">
-              <span className="grid size-9 shrink-0 place-items-center rounded-full border bg-sidebar font-medium">
+              <span
+                aria-hidden
+                className="grid size-9 shrink-0 place-items-center rounded-full border bg-sidebar font-medium"
+              >
                 {Array.from(user.username)[0].toUpperCase()}
               </span>
               <div className="row min-w-0 flex-1 flex-wrap">

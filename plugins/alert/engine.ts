@@ -9,11 +9,13 @@ import type {
   DeliveryKind,
 } from '@pulse/types'
 import { candidates } from './catalog'
-import { holdUntil } from './hold'
+import { holdUntil, maintenanceUntil } from './hold'
 import { dependencyDeadline } from './dependencies'
 import { notificationDetails } from './notification'
+import { note } from '../incident/store'
 import { groupLabel, placesGroup } from '../templates/group'
-import { audibleAt, matches, recipientKey, escalationKey } from './timing'
+import { eventVariables } from '../templates/variables'
+import { audibleAt, matches, recipientKey, escalationKey, reminderAt } from './timing'
 
 interface Marker {
   stage: string
@@ -22,13 +24,11 @@ interface Marker {
   sent_at: number | null
   policy_id: string | null
   recipient_key: string | null
-  batch_id: string | null
 }
 function variables({ incident: i, current }: Issue, now: number, kind: DeliveryKind): TemplateVars {
-  const elapsed = Math.max(
-    0,
-    Math.floor(((i.endedAt ?? now) - (i.firstFailureAt ?? i.startedAt)) / 1000),
-  )
+  const firstFailureAt = i.firstFailureAt ?? i.startedAt
+  const startedAt = new Date(i.startedAt).toISOString()
+  const elapsed = Math.max(0, Math.floor(((i.endedAt ?? now) - firstFailureAt) / 1000))
   const duration =
     (elapsed >= 3600 ? Math.floor(elapsed / 3600) + 'h ' : '') +
     (Math.floor(elapsed / 60) % 60) +
@@ -39,19 +39,12 @@ function variables({ incident: i, current }: Issue, now: number, kind: DeliveryK
     'monitor.name': i.monitorName,
     'incident.id': i.id,
     'incident.duration': duration,
-    'incident.firstFailureAt': new Date(i.firstFailureAt ?? i.startedAt).toISOString(),
-    'incident.detectedAt': new Date(i.startedAt).toISOString(),
-    'incident.startedAt': new Date(i.startedAt).toISOString(),
-    kind,
+    'incident.firstFailureAt': new Date(firstFailureAt).toISOString(),
+    'incident.detectedAt': startedAt,
+    'incident.startedAt': startedAt,
+    ...eventVariables(kind, current, i.message),
     severity: i.severity,
     failures: String(i.failures),
-    status: kind === 'resolved' ? 'RESOLVED' : kind === 'recovery' ? 'UP' : current,
-    message:
-      kind === 'recovery'
-        ? 'Service recovered'
-        : kind === 'resolved'
-          ? 'Incident manually resolved'
-          : i.message,
   }
 }
 interface Evaluation {
@@ -65,10 +58,17 @@ interface Evaluation {
 }
 async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: Evaluation) {
   const { incident: i } = issue
+  const ended = i.endedAt !== null
+  if (ended) {
+    if (!rule.enabled || !policy.recovery) return Infinity
+  } else if (i.status !== 'open' || i.lastStatus !== issue.current || !matches(rule, i, issue.monitor))
+    return Infinity
+
   const records = await q.all<Marker>('SELECT * FROM alert_state WHERE incident_id=? AND rule_id=?', [
     i.id,
     rule.id,
   ])
+  const primaryKey = recipientKey(policy.channelIds)
   const markers = new Map(
     records
       .filter(
@@ -78,16 +78,14 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: 
           (!r.recipient_key ||
             r.stage.startsWith('escalation:') ||
             r.stage === 'recovery' ||
-            r.recipient_key === recipientKey(policy.channelIds)),
+            r.recipient_key === primaryKey),
       )
       .map((r) => [r.stage, r]),
   )
   const initial = markers.get('initial')
-  const ended = i.endedAt !== null
-  if (!rule.enabled) return Infinity
   let recoveryChannels: string[] | undefined
   if (ended) {
-    if (!policy.recovery || markers.has('recovery')) return Infinity
+    if (markers.has('recovery')) return Infinity
     // A cancelled initial retry can leave an escalation as the only confirmed delivery.
     const recipients = await q.all<{ channel_id: string; status: string }>(
       `SELECT DISTINCT d.channel_id,d.status FROM delivery_sources s JOIN deliveries d ON s.delivery_id=d.id
@@ -118,11 +116,6 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: 
     }
     recoveryChannels = recipients.map((r) => r.channel_id)
   }
-  if (
-    !ended &&
-    (!matches(rule, i, issue.monitor) || i.status !== 'open' || i.lastStatus !== issue.current)
-  )
-    return Infinity
   let start = i.startedAt + rule.delaySec * 1000
   if (!ended && !initial && policy.cooldownSec) {
     const prev = await q.one<{ last: number | null }>(
@@ -163,13 +156,7 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: 
       if (template) rendered = ctx.templates.render(template, vars)
     } catch (error) {
       if (!(error instanceof Problem)) throw error
-      await q.run('INSERT INTO incident_history(id,incident_id,at,kind,detail) VALUES(?,?,?,?,?)', [
-        randomUUID(),
-        i.id,
-        now,
-        'template_error',
-        error.code,
-      ])
+      await note(q, i.id, 'template_error', now, error.code)
     }
     if (!rendered || !template || !placesGroup(template)) source.monitorGroup = group
     if (!rendered) {
@@ -209,15 +196,6 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: 
     sent_at=NULL,policy_id=excluded.policy_id,recipient_key=excluded.recipient_key,batch_id=excluded.batch_id`,
       [i.id, rule.id, stage, now, sequence, policy.id, source.recipientKey, source.batchId],
     )
-    markers.set(stage, {
-      stage,
-      fired_at: now,
-      sequence,
-      sent_at: null,
-      policy_id: policy.id,
-      recipient_key: source.recipientKey,
-      batch_id: source.batchId,
-    })
   }
   if (recoveryChannels) {
     await fire('recovery', i.resolution === 'recovered' ? 'recovery' : 'resolved', recoveryChannels)
@@ -232,14 +210,11 @@ async function evaluateRule({ ctx, q, issue, rule, policy, now, blockedUntil }: 
     if (due <= now) await fire(stage, 'escalation', step.channelIds)
     else next = Math.min(next, due)
   }
-  if (policy.repeatSec > 0) {
-    const interval = Math.max(policy.repeatSec, policy.cooldownSec) * 1000
-    const last = markers.get('reminder') ?? markers.get('initial')!
-    if (last.sent_at != null) {
-      const due = Math.max(last.sent_at + interval, blockedUntil)
-      if (due <= now) await fire('reminder', 'reminder', policy.channelIds, last.sent_at)
-      else next = Math.min(next, due)
-    }
+  const last = markers.get('reminder') ?? initial
+  if (policy.repeatSec > 0 && last?.sent_at != null) {
+    const due = Math.max(reminderAt(policy, last.sent_at), blockedUntil)
+    if (due <= now) await fire('reminder', 'reminder', policy.channelIds, last.sent_at)
+    else next = Math.min(next, due)
   }
   return next
 }
@@ -266,11 +241,8 @@ export function createEvaluator(ctx: Context) {
           const issue = await incidents.load(q, id)
           let next = Infinity
           if (issue && issue.incident.status !== 'acknowledged') {
-            const window = await q.one<{ until_at: number | null }>(
-              'SELECT MAX(ends_at) AS until_at FROM maintenance_windows WHERE monitor_id=? AND starts_at<=? AND ends_at>?',
-              [issue.incident.monitorId, now, now],
-            )
-            if (window?.until_at) next = window.until_at
+            const maintenance = await maintenanceUntil(q, issue.incident.monitorId, now)
+            if (maintenance) next = maintenance
             else if (issue.current === 'PAUSED' || issue.current === 'MAINTENANCE') next = now + 60000
             else {
               const blockedUntil =

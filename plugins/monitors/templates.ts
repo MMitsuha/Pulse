@@ -3,7 +3,7 @@ import type { Context } from 'cordis'
 import { z } from 'zod'
 import { Problem, publicConfig, requireValue } from '@pulse/sdk'
 import { monitorPresetSchema } from '@pulse/types'
-import { settings, unlock, type MonitorRow } from './records'
+import { getMonitor, settings, unlock } from './records'
 
 const create = z.strictObject({ monitorId: z.string().uuid(), name: z.string().trim().min(1).max(120) })
 
@@ -17,9 +17,7 @@ export function monitorTemplateRoutes(ctx: Context) {
   })
   api.route(ctx, 'POST', '/monitor-templates', 'monitors:write', async ({ body }) => {
     const { monitorId, name } = create.parse(body)
-    const source = requireValue(
-      await db.one<MonitorRow>('SELECT * FROM monitors WHERE id=?', [monitorId]),
-    )
+    const source = await getMonitor(db, monitorId)
     const provider = requireValue(providers.monitors.get(source.provider), 'provider_unavailable')
     const config = publicConfig(
       provider.fields,

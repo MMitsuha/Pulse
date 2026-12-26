@@ -12,6 +12,8 @@ import {
 import type { Config, PluginInfo } from '@pulse/types'
 import { PulseBus } from './bus'
 
+const identifier = /^[a-z][a-z0-9-]{0,63}$/
+
 interface Entry {
   plugin: PulsePlugin
   enabled: boolean
@@ -78,17 +80,17 @@ export function createRuntime(log: Logger) {
     entry.fiber = undefined
   }
   async function install(plugin: PulsePlugin, options: { disabled?: boolean } = {}) {
-    if (!/^[a-z][a-z0-9-]{0,63}$/.test(plugin.id) || entries.has(plugin.id))
-      throw new Error('invalid_or_duplicate_plugin')
+    const { id, navigation } = plugin
+    if (!identifier.test(id) || entries.has(id)) throw new Error('invalid_or_duplicate_plugin')
     if (
-      plugin.navigation &&
+      navigation &&
       (!plugin.page ||
-        !/^[a-z][a-z0-9-]{0,63}$/.test(plugin.navigation.path) ||
-        list().some((p) => p.navigation?.path === plugin.navigation?.path))
+        !identifier.test(navigation.path) ||
+        [...entries.values()].some((entry) => entry.plugin.navigation?.path === navigation.path))
     )
       throw new Error('invalid_extension_page')
     const entry: Entry = { plugin, enabled: !options.disabled, config: {}, logs: [] }
-    entries.set(plugin.id, entry)
+    entries.set(id, entry)
     try {
       const db = ctx.get('db'),
         vault = ctx.get('vault')
@@ -96,19 +98,16 @@ export function createRuntime(log: Logger) {
         !plugin.protected && db && vault
           ? await db.one<{ enabled: number; config: string }>(
               'SELECT enabled,config FROM plugin_configs WHERE id=?',
-              [plugin.id],
+              [id],
             )
           : undefined
-      entry.enabled = saved ? !!saved.enabled : entry.enabled
+      if (saved) entry.enabled = !!saved.enabled
       if (entry.enabled || saved)
-        entry.config = parseFields(
-          plugin.fields,
-          saved ? vault!.open(saved.config, 'plugin:' + plugin.id) : {},
-        )
+        entry.config = parseFields(plugin.fields, saved ? vault!.open(saved.config, 'plugin:' + id) : {})
       await start(entry)
     } catch (error) {
       note(entry, 'Activation failed')
-      log('error', 'plugin.activation_failed', { plugin: plugin.id, error })
+      log('error', 'plugin.activation_failed', { plugin: id, error })
       if (plugin.protected) throw error
     }
   }

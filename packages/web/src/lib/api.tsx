@@ -47,6 +47,16 @@ export function invalidate(...patterns: string[]) {
 }
 export const UserContext = createContext<User>(null!)
 export const useUser = () => useContext(UserContext)
+
+const relatedQueries: Record<string, string[]> = {
+  monitors: ['/overview', '/certificates'],
+  plugins: ['/providers', '/extensions'],
+  extensions: ['/providers'],
+  notifications: ['/deliveries', '/channels', '/templates'],
+  alerts: ['/rules', '/policies'],
+  settings: ['/users', '/audit'],
+}
+
 export function useLive() {
   const [online, setOnline] = useState(false)
   useEffect(() => {
@@ -84,31 +94,12 @@ export function useLive() {
           retries = 0
           void client.invalidateQueries()
         } else if (message.type === 'invalidate') {
-          if (message.topic === 'monitors') {
-            pending.add('/overview')
-            pending.add('/certificates')
-            if (message.id) monitors.add(message.id)
-            else {
-              pending.add('/monitors')
-              pending.add('/history')
-            }
-          } else pending.add('/' + message.topic)
-          if (message.topic === 'plugins' || message.topic === 'extensions') {
-            pending.add('/providers')
-            pending.add('/extensions')
-          }
-          if (message.topic === 'notifications') {
-            pending.add('/deliveries')
-            pending.add('/channels')
-            pending.add('/templates')
-          }
-          if (message.topic === 'alerts') {
-            pending.add('/rules')
-            pending.add('/policies')
-          }
-          if (message.topic === 'settings') {
-            pending.add('/users')
-            pending.add('/audit')
+          const { topic, id } = message
+          for (const path of relatedQueries[topic] ?? []) pending.add(path)
+          if (topic === 'monitors' && id) monitors.add(id)
+          else {
+            pending.add('/' + topic)
+            if (topic === 'monitors') pending.add('/history')
           }
           if (flush === undefined) flush = window.setTimeout(refresh, 250)
         }

@@ -98,7 +98,10 @@ export function Account() {
     <div className="grid min-w-0 items-start gap-5 lg:grid-cols-2">
       <section className="panel inset stack gap-5">
         <div className="row gap-3 border-b pb-5">
-          <div className="grid size-11 shrink-0 place-items-center rounded-full bg-tint text-lg font-semibold text-[var(--chart)]">
+          <div
+            aria-hidden
+            className="grid size-11 shrink-0 place-items-center rounded-full bg-tint text-lg font-semibold text-[var(--chart)]"
+          >
             {Array.from(user.username)[0].toUpperCase()}
           </div>
           <div className="min-w-0">
@@ -121,22 +124,17 @@ export function Account() {
             {t('界面语言', 'Language')}
           </span>
           <div className="segmented" role="group" aria-label={t('界面语言', 'Language')}>
-            <button
-              aria-pressed={lang === 'zh'}
-              onClick={() => {
-                if (lang !== 'zh') toggleLanguage()
-              }}
-            >
-              简体中文
-            </button>
-            <button
-              aria-pressed={lang === 'en'}
-              onClick={() => {
-                if (lang !== 'en') toggleLanguage()
-              }}
-            >
-              English
-            </button>
+            {(['zh', 'en'] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                lang={id}
+                aria-pressed={lang === id}
+                onClick={lang === id ? undefined : toggleLanguage}
+              >
+                {id === 'zh' ? '简体中文' : 'English'}
+              </button>
+            ))}
           </div>
         </div>
         <div className="spread">
@@ -145,24 +143,17 @@ export function Account() {
             {t('外观', 'Appearance')}
           </span>
           <div className="segmented" role="group" aria-label={t('外观', 'Appearance')}>
-            <button
-              aria-pressed={theme === 'light'}
-              onClick={() => {
-                if (theme !== 'light') toggleTheme()
-              }}
-            >
-              <Sun size={14} />
-              {t('浅色', 'Light')}
-            </button>
-            <button
-              aria-pressed={theme === 'dark'}
-              onClick={() => {
-                if (theme !== 'dark') toggleTheme()
-              }}
-            >
-              <Moon size={14} />
-              {t('深色', 'Dark')}
-            </button>
+            {(['light', 'dark'] as const).map((id) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={theme === id}
+                onClick={theme === id ? undefined : toggleTheme}
+              >
+                {id === 'light' ? <Sun size={14} /> : <Moon size={14} />}
+                {id === 'light' ? t('浅色', 'Light') : t('深色', 'Dark')}
+              </button>
+            ))}
           </div>
         </div>
       </section>

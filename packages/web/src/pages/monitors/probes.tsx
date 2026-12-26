@@ -7,7 +7,7 @@ import { DeleteItem } from '../../components/confirm'
 import { Button } from '../../components/ui/button'
 import { Input } from '../../components/ui/input'
 import { State, Strip } from '../../components/monitor-status'
-import { invalidate, request, useData, useUser } from '../../lib/api'
+import { canKeepData, invalidate, request, useData, useUser } from '../../lib/api'
 import { useI18n } from '../../lib/i18n'
 
 function RegisterProbe({
@@ -62,7 +62,7 @@ function RegisterProbe({
           className="stack"
           onSubmit={(e) => {
             e.preventDefault()
-            create.mutate(String(new FormData(e.currentTarget).get('region')))
+            if (!create.isPending) create.mutate(String(new FormData(e.currentTarget).get('region')))
           }}
         >
           <Field label={t('地域名称', 'Region name')}>
@@ -71,6 +71,7 @@ function RegisterProbe({
               placeholder={t('例如 上海', 'e.g. London')}
               autoFocus
               maxLength={64}
+              pattern=".*\S.*"
               required
             />
           </Field>
@@ -91,11 +92,16 @@ function RegisterProbe({
     </Modal>
   )
 }
+function reporting(status: RegionalProbe['status']) {
+  return status === 'UP' || status === 'DOWN' || status === 'DEGRADED'
+}
+
 export function ProbePanel({ monitor }: { monitor: Monitor }) {
   const { t, time } = useI18n()
   const admin = useUser().role === 'admin'
   const path = '/monitors/' + monitor.id + '/probes'
-  const { data, error } = useData<RegionalProbe[]>(path, true, 15000)
+  const { data: cached, error } = useData<RegionalProbe[]>(path, true, 15000)
+  const data = canKeepData(error) ? cached : undefined
   const [adding, setAdding] = useState(false)
   const [deleting, setDeleting] = useState<RegionalProbe>()
   const other = {
@@ -104,8 +110,7 @@ export function ProbePanel({ monitor }: { monitor: Monitor }) {
     PENDING: t('等待上报', 'Waiting'),
     STALE: t('上报超时', 'Stale'),
   }
-  const current =
-    data?.filter((p) => p.status === 'UP' || p.status === 'DOWN' || p.status === 'DEGRADED') ?? []
+  const current = data?.filter((p) => reporting(p.status)) ?? []
   const failed = current.filter((p) => p.status === 'DOWN').length
   const mixed = failed > 0 && failed < current.length
   if (!admin && !data?.length && !error) return null
@@ -131,7 +136,7 @@ export function ProbePanel({ monitor }: { monitor: Monitor }) {
               ? t('地域检测结果不一致', 'Regional results differ')
               : t(
                   '有效地域 ' + current.length + ' 个，失败 ' + failed + ' 个',
-                  failed + ' of ' + current.length + ' reporting regions failed',
+                  `${failed} of ${current.length} reporting ${current.length === 1 ? 'region' : 'regions'} failed`,
                 )}{' '}
             ·{' '}
           </strong>
@@ -149,7 +154,9 @@ export function ProbePanel({ monitor }: { monitor: Monitor }) {
             className="grid min-w-0 items-center gap-3 border-t pt-3 sm:grid-cols-[minmax(0,1fr)_minmax(115px,1fr)_auto]"
           >
             <div className="min-w-0">
-              <p className="truncate font-medium">{p.region}</p>
+              <p className="truncate font-medium" title={p.region}>
+                {p.region}
+              </p>
               <span className="subtle">{last ? time(last.at) : '—'}</span>
             </div>
             <Strip
@@ -162,7 +169,7 @@ export function ProbePanel({ monitor }: { monitor: Monitor }) {
             <div className="row flex-wrap">
               {last && <span className="subtle">{last.latencyMs} ms</span>}
               {last?.code && <code className="text-xs">{last.code}</code>}
-              {p.status === 'UP' || p.status === 'DOWN' || p.status === 'DEGRADED' ? (
+              {reporting(p.status) ? (
                 <State status={p.status} />
               ) : (
                 <span className="subtle">{other[p.status]}</span>
@@ -179,10 +186,10 @@ export function ProbePanel({ monitor }: { monitor: Monitor }) {
           </div>
         )
       })}
-      {adding && (
+      {admin && adding && (
         <RegisterProbe provider={monitor.provider} path={path} close={() => setAdding(false)} />
       )}
-      {deleting && (
+      {admin && deleting && (
         <DeleteItem
           name={deleting.region}
           path={'/probes/' + deleting.id}

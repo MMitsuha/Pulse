@@ -10,8 +10,9 @@ import { LoaderCircle, AlertCircle, Inbox, Check, Copy } from 'lucide-react'
 import { useI18n } from '../lib/i18n'
 import { ApiError } from '../lib/api'
 import { Button } from './ui/button'
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from './ui/dialog'
 import { cn } from '../lib/utils'
+
+export { Modal } from './ui/dialog'
 
 const errors: Record<string, [string, string]> = {
   telegram_settings: [
@@ -119,7 +120,7 @@ export function Failure({ error }: { error: unknown }) {
       className="row rounded-md bg-[var(--danger-bg)] px-3 py-2 text-[13px] text-destructive"
     >
       <AlertCircle size={16} />
-      <span className="break-words">
+      <span className="min-w-0 [overflow-wrap:anywhere]">
         {msg}
         {error instanceof ApiError && error.field ? ' · ' + error.field : ''}
       </span>
@@ -172,7 +173,7 @@ export function Heading({
         <h1 className="break-words text-[26px] font-semibold tracking-tight">{title}</h1>
         {description && <div className="subtle mt-1">{description}</div>}
       </div>
-      <div className="row flex-wrap">{children}</div>
+      {children && <div className="row min-w-0 flex-wrap">{children}</div>}
     </header>
   )
 }
@@ -184,17 +185,24 @@ export function Field({
 }: {
   label: ReactNode
   hint?: ReactNode
-  children: ReactElement<{ id?: string }>
+  children: ReactElement<{ id?: string; 'aria-describedby'?: string }>
   className?: string
 }) {
-  const id = useId()
+  const generatedId = useId()
+  const id = children.props.id ?? generatedId
+  const hintId = hint ? generatedId + '-hint' : undefined
+  const description = [children.props['aria-describedby'], hintId].filter(Boolean).join(' ')
   return (
     <div className={cn('grid min-w-0 gap-1.5', className)}>
-      <label htmlFor={children.props.id ?? id} className="text-[13px] font-medium">
+      <label htmlFor={id} className="text-[13px] font-medium">
         {label}
       </label>
-      {cloneElement(children, { id: children.props.id ?? id })}
-      {hint && <span className="text-xs leading-5 text-muted-foreground">{hint}</span>}
+      {cloneElement(children, { id, 'aria-describedby': description || undefined })}
+      {hint && (
+        <span id={hintId} className="text-xs leading-5 text-muted-foreground">
+          {hint}
+        </span>
+      )}
     </div>
   )
 }
@@ -221,48 +229,6 @@ export function CheckBox({
     </label>
   )
 }
-export function Modal({
-  title,
-  description,
-  onClose,
-  children,
-  wide = false,
-  fixedActions = false,
-}: {
-  title: string
-  description?: string
-  onClose: () => void
-  children: ReactNode
-  wide?: boolean
-  fixedActions?: boolean
-}) {
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose()
-      }}
-    >
-      <DialogContent
-        className={cn(
-          'max-h-[90dvh] overflow-y-auto p-5 sm:p-6',
-          wide && 'sm:max-w-2xl',
-          fixedActions && 'flex flex-col gap-0 overflow-hidden p-0 sm:p-0',
-        )}
-      >
-        <DialogHeader
-          className={cn('pr-6 text-left', fixedActions && 'shrink-0 border-b py-4 pr-12 pl-4 sm:pl-5')}
-        >
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription className={!description ? 'sr-only' : ''}>
-            {description ?? title}
-          </DialogDescription>
-        </DialogHeader>
-        {children}
-      </DialogContent>
-    </Dialog>
-  )
-}
 export function FormActions({
   onClose,
   pending,
@@ -280,7 +246,7 @@ export function FormActions({
 }) {
   const { t } = useI18n()
   return (
-    <div className={cn('row mt-1 justify-end border-t pt-4', className)}>
+    <div className={cn('row mt-1 flex-wrap justify-end border-t pt-4', className)}>
       <Button type="button" variant="outline" onClick={onClose}>
         {t('取消', 'Cancel')}
       </Button>
@@ -297,6 +263,7 @@ export function CopyValue({ value }: { value: string }) {
   return (
     <div className="row rounded-md border bg-muted px-3 py-2">
       <input
+        aria-label={t('待复制内容', 'Value to copy')}
         className="min-w-0 flex-1 font-mono text-xs"
         value={value}
         readOnly
