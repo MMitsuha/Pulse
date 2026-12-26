@@ -80,7 +80,7 @@ kubectl -n pulse get pods,svc,pvc,ingressroute
 3. 选择集群认证方式（推荐 **GitLab Agent for Kubernetes**，免静态 kubeconfig 与定期轮换）：
 
    - **方式 A（推荐）：GitLab Agent for Kubernetes (`agentk`)**
-     在共享或独立代理仓库中配置 `ci_access`（启用 `access_as.ci_job` 并限定 `environments: [production]`），在 `pulse` 命名空间将 `Group: gitlab:project_env:<project-id>:production` 绑定到 `Role/gitlab-deploy`，随后在 GitLab 变量中配置 `KUBE_CONTEXT`（如 `<agent-project>:<agent-name>`）。无需保存 `KUBE_CONFIG`。
+     在共享或独立代理仓库中配置 `ci_access` 并限定 `environments: [production]`：在 GitLab CE 中使用默认的 `access_as.agent`，在 `pulse` 命名空间将 `agentk` 的 `ServiceAccount` 通过 `RoleBinding` 绑定到 `Role/gitlab-deploy`（无需任何 `ClusterRole`）；在 GitLab EE/SaaS 中也可进一步启用 `access_as.ci_job` 并绑定 `Group: gitlab:project_env:<project-id>:production`。随后在 GitLab 变量中配置 `KUBE_CONTEXT`（如 `<agent-project>:<agent-name>`），无需保存 `KUBE_CONFIG`。
    - **方式 B（备用）：短期 ServiceAccount kubeconfig**
      未启用 GitLab Agent 时，可使用 `deploy/kubernetes/refresh-access.mjs` 生成 90 天有效期的 kubeconfig 写入 `KUBE_CONFIG`（Protected、Masked & Hidden File 变量），到期前重跑即可轮换：
 
