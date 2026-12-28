@@ -33,23 +33,24 @@ it('previews the six built-in scenarios without enqueuing and keeps custom previ
     const preview = (body: unknown) =>
       a.f.api<{ title: string; body: string; format: string }>('/templates/preview', 'POST', body)
     const expected = {
-      down: '首次告警 · 服务故障',
-      degraded: '响应耗时 2400 ms，超过阈值 1500 ms',
-      reminder: '持续提醒 · 服务故障',
-      escalation: '升级告警 · 服务故障',
-      recovery: '恢复时间 · 2026-04-16 08:12:00 UTC',
-      resolved: '故障已手动解决，服务恢复情况未经确认',
+      down: ['🔴 [严重] Checkout API · 故障', '首次告警 · 服务故障'],
+      degraded: ['⚠️ [警告] Checkout API · 降级', '响应耗时 2400 ms，超过阈值 1500 ms'],
+      reminder: ['🔔 [严重] Checkout API · 故障', '持续提醒 · 服务故障'],
+      escalation: ['🚨 [严重] Checkout API · 故障', '升级告警 · 服务故障'],
+      recovery: ['✅ [严重] Checkout API · 已恢复', '恢复时间 · 2026-04-16 08:12:00 UTC'],
+      resolved: ['📝 [严重] Checkout API · 已手动解决', '故障已手动解决，服务恢复情况未经确认'],
     }
     for (const scenario of notificationScenarios) {
       const output = await preview({ template: null, scenario, language: 'zh' })
       expect(output.format).toBe('text')
-      expect(output.title).toContain('Checkout API')
-      expect(output.body).toContain(expected[scenario])
+      const [title, detail] = expected[scenario]
+      expect(output.title).toBe(title)
+      expect(output.body).toContain(detail)
       expect(output.body).toContain('开始时间 · 2026-04-16 08:00:00 UTC')
       expect(output.body).toContain('故障 ID · example-001')
     }
     const defaultMessage = await preview({ template: null })
-    expect(defaultMessage.title).toBe('[Critical] Checkout API · DOWN')
+    expect(defaultMessage.title).toBe('🔴 [Critical] Checkout API · DOWN')
     expect(defaultMessage.body).toContain('Unexpected HTTP status (503)')
     const template = {
       name: 'Preview',
@@ -103,7 +104,7 @@ it('distinguishes reminders and escalation, keeping the last abnormal sample on 
     await check(0, 502)
     const [incident] = await a.issues()
     expect(a.received[0].body).toMatchObject({
-      title: '[Critical] API · DOWN',
+      title: '🔴 [Critical] API · DOWN',
       severity: 'Critical',
       format: 'text',
     })
@@ -111,6 +112,7 @@ it('distinguishes reminders and escalation, keeping the last abnormal sample on 
     expect(a.received[0].body.body).toContain('1 consecutive failed check\n')
     await a.f.api('/incidents/' + incident.id + '/notes', 'POST', { text: 'internal note' })
     await check(5000, 503)
+    expect(a.received[1].body.title).toBe('🔔 [Critical] API · DOWN')
     expect(a.received[1].body.body).toContain('Reminder · Service down')
     expect(a.received[1].body.body).toContain('2 consecutive failed checks')
     await a.evaluate(a.base + 10000)
@@ -119,7 +121,7 @@ it('distinguishes reminders and escalation, keeping the last abnormal sample on 
     await check(12000, 200)
     const utc = (at: number) => new Date(at).toISOString().slice(0, 19).replace('T', ' ') + ' UTC'
     for (const receipt of a.received.slice(-2)) {
-      expect(receipt.body.title).toBe('[Critical] API · UP')
+      expect(receipt.body.title).toBe('✅ [Critical] API · UP')
       expect(receipt.body.body).toContain('Service recovered')
       expect(receipt.body.body).toContain('Last issue · Unexpected HTTP status (503)')
       expect(receipt.body.body).toContain('Duration 0m 12s · 2 consecutive failed checks')
@@ -151,7 +153,10 @@ it('uses the selected language for slow probes while preserving custom template 
     await a.check(a.base, true)
     await a.dispatch(a.base)
     const delivered = (path: string) => a.received.filter((r) => r.path === path).map((r) => r.body)
-    expect(delivered('/builtin')[0]).toMatchObject({ title: '[警告] 搜索 · 降级', severity: 'Warning' })
+    expect(delivered('/builtin')[0]).toMatchObject({
+      title: '⚠️ [警告] 搜索 · 降级',
+      severity: 'Warning',
+    })
     expect(delivered('/builtin')[0].body).toContain('响应耗时 40 ms，超过阈值 10 ms')
     expect(delivered('/builtin')[0].body).toContain('连续降级 1 次')
     expect(delivered('/custom')[0]).toMatchObject({ title: 'initial DEGRADED', body: 'OK · 1' })
@@ -159,7 +164,7 @@ it('uses the selected language for slow probes while preserving custom template 
     await a.f.api('/incidents/' + issue.id + '/resolve', 'POST', {})
     await a.evaluate(a.base + 1)
     await a.dispatch(a.base + 1)
-    expect(delivered('/builtin')[1].title).toBe('[警告] 搜索 · 已手动解决')
+    expect(delivered('/builtin')[1].title).toBe('📝 [警告] 搜索 · 已手动解决')
     expect(delivered('/builtin')[1].body).toContain('服务恢复情况未经确认')
     expect(delivered('/builtin')[1].body).not.toMatch(/服务已恢复|admin/)
     expect(delivered('/custom')[1]).toMatchObject({
@@ -191,7 +196,7 @@ it('falls back to a Chinese plain text alert when a custom title overflows', asy
     await a.f.app.ctx.get('incidents')!.drain()
     await a.evaluate(a.base)
     await a.dispatch(a.base)
-    expect(a.received[0].body).toMatchObject({ title: '[严重] 入口 · 故障', format: 'text' })
+    expect(a.received[0].body).toMatchObject({ title: '🔴 [严重] 入口 · 故障', format: 'text' })
     expect(a.received[0].body.body).toContain('连续失败 1 次')
     expect(a.received[0].body.body).not.toContain('private draft')
   } finally {

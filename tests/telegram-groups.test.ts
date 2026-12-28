@@ -39,8 +39,8 @@ it('shows each group below its own Telegram title, including recovery and resend
   await a.dispatch(a.base + 2000)
   expect(a.texts).toHaveLength(1)
   const first = a.texts[0]
-  expect(first).toContain('[Critical] Gateway · DOWN\nGroup · multi-region\n')
-  expect(first).toContain('[Critical] Workers · DOWN\nGroup · Home / Kubernetes\n')
+  expect(first).toContain('🔴 [Critical] Gateway · DOWN\nGroup · multi-region\n')
+  expect(first).toContain('🔴 [Critical] Workers · DOWN\nGroup · Home / Kubernetes\n')
   expect(a.received[0].body.body).not.toContain('Group ·')
   const row = (await a.deliveries()).find((d) => d.channelId === a.id)!
   expect(row.title + '\n' + row.body).toBe(first)
@@ -62,7 +62,7 @@ it('labels ungrouped Telegram alerts in the policy language, including fallback'
   await a.check(a.base, false)
   await a.dispatch(a.base)
   await a.dispatch(a.base + 1)
-  expect(a.texts[0]).toContain('[严重] API · 故障\n分组 · 未分组\n')
+  expect(a.texts[0]).toContain('🔴 [严重] API · 故障\n分组 · 未分组\n')
   expect(a.received[0].body.body).not.toContain('分组 ·')
 })
 
@@ -95,7 +95,7 @@ it('keeps the group when a broken custom template falls back to the built-in ale
   await a.f.app.ctx.get('incidents')!.drain()
   await a.evaluate(a.base)
   await a.dispatch(a.base)
-  expect(a.texts[0]).toContain('[严重] API · 故障\n分组 · 华东\n首次告警')
+  expect(a.texts[0]).toContain('🔴 [严重] API · 故障\n分组 · 华东\n首次告警')
 })
 
 it.each([true, false])(

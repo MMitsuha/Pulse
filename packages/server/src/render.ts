@@ -114,22 +114,25 @@ function builtIn(vars: TemplateVars) {
   const recovered = kind === 'recovery'
   const closed = recovered || kind === 'resolved'
   const state = degraded ? t('服务降级', 'Service degraded') : t('服务故障', 'Service down')
-  const event =
-    kind === 'escalation'
-      ? t('升级告警', 'Escalation')
-      : kind === 'reminder'
-        ? t('持续提醒', 'Reminder')
-        : t('首次告警', 'Alert')
-  const outcome = recovered
-    ? t('服务已恢复', 'Service recovered')
-    : t('故障已手动解决，服务恢复情况未经确认', 'Incident manually resolved · Recovery not confirmed')
+  function eventLabel() {
+    if (recovered) return ['✅', t('服务已恢复', 'Service recovered')]
+    if (kind === 'resolved')
+      return [
+        '📝',
+        t('故障已手动解决，服务恢复情况未经确认', 'Incident manually resolved · Recovery not confirmed'),
+      ]
+    if (kind === 'escalation') return ['🚨', t('升级告警', 'Escalation')]
+    if (kind === 'reminder') return ['🔔', t('持续提醒', 'Reminder')]
+    return [degraded ? '⚠️' : '🔴', t('首次告警', 'Alert')]
+  }
+  const [emoji, event] = eventLabel()
   const duration = vars['incident.duration']
   const elapsed = zh ? duration.replace('h', ' 小时').replace('m', ' 分').replace('s', ' 秒') : duration
   const streak = t(
     `连续${degraded ? '降级' : '失败'} ${count} 次`,
     `${count} consecutive ${degraded ? 'degraded' : 'failed'} check${count === '1' ? '' : 's'}`,
   )
-  const lines = [closed ? outcome : event + ' · ' + state]
+  const lines = [closed ? event : event + ' · ' + state]
   const addTime = (name: string, at: string) => lines.push(name + ' · ' + utc(at))
   if (details?.flapping) lines.push(t('服务频繁抖动', 'Service flapping'))
   if (!closed || details) {
@@ -145,7 +148,7 @@ function builtIn(vars: TemplateVars) {
     addTime(recovered ? t('恢复时间', 'Recovered') : t('解决时间', 'Resolved'), details.endedAt)
   lines.push(t('故障 ID', 'Incident') + ' · ' + vars['incident.id'])
   return {
-    title: '[' + label(vars.severity, zh) + '] ' + vars['monitor.name'] + ' · ' + label(vars.status, zh),
+    title: `${emoji} [${label(vars.severity, zh)}] ${vars['monitor.name']} · ${label(vars.status, zh)}`,
     body: lines.join('\n'),
     format: 'text' as const,
   }
