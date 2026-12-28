@@ -124,6 +124,8 @@ function runCheck() {
   })
   for (const expected of [
     'kubernetes.io/hostname: "worker-example"',
+    'hostNetwork: true',
+    'dnsPolicy: ClusterFirstWithHostNet',
     'image: "registry.example.org/pulse:0123456789abcdef"',
     'imagePullPolicy: "IfNotPresent"',
     '- name: "pulse-registry"',

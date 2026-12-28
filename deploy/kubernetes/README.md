@@ -5,7 +5,8 @@
 ## 运行条件
 
 - 确认当前 kubectl 上下文和节点。工作负载固定在指定节点，使用 `local-path` 的 5 GiB RWO 卷。Recreate 策略避免两个调度器同时写入。更新期间会短暂停止检测。
-- 模板使用宿主机网络，让单栈 Pod 可以检查节点可达的 IPv6 服务。选用未被占用的非特权端口，并通过节点防火墙限制直连。Pulse 使用节点默认 DNS，使 Fake-IP 与实际网关对应。需要解析集群服务名时，单独评估 DNS 配置。
+- 模板使用宿主机网络，让单栈 Pod 可以检查节点可达的 IPv6 服务。选用未被占用的非特权端口，并通过节点防火墙限制直连。
+- Pulse 通过 `ClusterFirstWithHostNet` 使用集群 DNS。若各节点使用独立的 Fake-IP 网关，请在 `kube-dns` Service 上设置 [`trafficDistribution: PreferSameNode`](https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-distribution-control)，并确保 Pulse 所在节点有就绪的 CoreDNS 副本且使用本机上游。缺少本地副本时，DNS 查询可能回退到其他节点，返回的虚拟地址可能与本机出口不匹配。
 - 进程使用 UID/GID 1000，丢弃全部 capabilities，禁用 ServiceAccount 自动挂载。Linux 的 `ping_group_range` 需要包含此 GID。
 - 对外路由需要 Traefik 的 `web`、`websecure` 和 `cloudflare` 入口、签发内网证书的 ClusterIssuer，以及指向相应入口的 DNS 和隧道路由。
 

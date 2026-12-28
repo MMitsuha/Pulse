@@ -24,8 +24,8 @@ ${PULSE_IMAGE_PULL_SECRETS_BLOCK}
       enableServiceLinks: false
       # This single-stack cluster needs the node's IPv6 stack for dual-stack probes.
       hostNetwork: true
-      # Match the LAN resolver to the same gateway that routes Fake-IP targets.
-      dnsPolicy: Default
+      # Use cluster DNS on the host network. kube-dns prefers the node's CoreDNS.
+      dnsPolicy: ClusterFirstWithHostNet
       terminationGracePeriodSeconds: 40
       securityContext:
         runAsNonRoot: true
