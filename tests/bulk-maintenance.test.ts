@@ -177,7 +177,7 @@ it('re-evaluates a deferred first alert after early maintenance exit, without wa
   clock.mockRestore()
   await a.check(a.base + 15001, false)
   await a.dispatch(a.base + 15001)
-  expect(a.received.map((r) => r.body.title)).toEqual(['[Critical] Gateway · DOWN'])
+  expect(a.received.map((r) => r.body.title)).toEqual(['🔴 [Critical] Gateway · DOWN'])
 })
 
 it('calculates immediate maintenance from server time and rejects invalid durations', async () => {

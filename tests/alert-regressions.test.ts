@@ -12,9 +12,12 @@ it('uses the shorter grouping window for new outages after a policy edit', async
     const second = await a.monitor('B')
     await a.check(a.base + 5000, false, [second])
     await a.dispatch(a.base + 10000)
-    expect(a.received.map((r) => r.body.title)).toEqual(['[Critical] B · DOWN'])
+    expect(a.received.map((r) => r.body.title)).toEqual(['🔴 [Critical] B · DOWN'])
     await a.dispatch(a.base + 60000)
-    expect(a.received.map((r) => r.body.title)).toEqual(['[Critical] B · DOWN', '[Critical] A · DOWN'])
+    expect(a.received.map((r) => r.body.title)).toEqual([
+      '🔴 [Critical] B · DOWN',
+      '🔴 [Critical] A · DOWN',
+    ])
   } finally {
     await a.close()
   }
@@ -60,7 +63,10 @@ it('drops superseded first alerts when the original recipients are restored befo
     expect(a.received.map((r) => r.path)).toEqual(['/chat'])
     await a.check(a.base + 15000, true)
     await a.dispatch(a.base + 25000)
-    expect(a.received.map((r) => r.body.title)).toEqual(['[Critical] API · DOWN', '[Critical] API · UP'])
+    expect(a.received.map((r) => r.body.title)).toEqual([
+      '🔴 [Critical] API · DOWN',
+      '✅ [Critical] API · UP',
+    ])
   } finally {
     await a.close()
   }
@@ -93,7 +99,7 @@ it.each(['pause', 'maintenance'])('restarts a degradation streak after %s', asyn
     expect(await a.deliveries()).toEqual([])
     await a.check(a.base + 15000, true)
     await a.dispatch(a.base + 15000)
-    expect(a.received.map((r) => r.body.title)).toEqual(['[Critical] API · DEGRADED'])
+    expect(a.received.map((r) => r.body.title)).toEqual(['⚠️ [Critical] API · DEGRADED'])
   } finally {
     await a.close()
   }
@@ -119,9 +125,9 @@ it('recovers a delivered escalation even when acknowledgment cancelled the initi
     await a.check(a.base + 5000, true)
     await a.dispatch(a.base + 5000)
     expect(a.received.map((r) => [r.path, r.body.title])).toEqual([
-      ['/fail', '[Critical] API · DOWN'],
-      ['/oncall', '[Critical] API · DOWN'],
-      ['/oncall', '[Critical] API · UP'],
+      ['/fail', '🔴 [Critical] API · DOWN'],
+      ['/oncall', '🚨 [Critical] API · DOWN'],
+      ['/oncall', '✅ [Critical] API · UP'],
     ])
   } finally {
     await a.close()
@@ -169,11 +175,14 @@ it('keeps a new outage out of an expired group deferred by maintenance across re
     const second = await a.monitor('B')
     await a.check(a.base + 11000, false, [second])
     await a.dispatch(a.base + 21000)
-    expect(a.received.map((r) => r.body.title)).toEqual(['[Critical] B · DOWN'])
+    expect(a.received.map((r) => r.body.title)).toEqual(['🔴 [Critical] B · DOWN'])
 
     await a.check(a.base + 60000, false, [first])
     await a.dispatch(a.base + 60000)
-    expect(a.received.map((r) => r.body.title)).toEqual(['[Critical] B · DOWN', '[Critical] A · DOWN'])
+    expect(a.received.map((r) => r.body.title)).toEqual([
+      '🔴 [Critical] B · DOWN',
+      '🔴 [Critical] A · DOWN',
+    ])
   } finally {
     await a.close()
   }

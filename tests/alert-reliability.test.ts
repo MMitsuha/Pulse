@@ -13,11 +13,14 @@ describe('queue and incident interleavings', () => {
       await a.check(a.base, false)
       await a.f.api('/monitors/bulk', 'POST', { ids: [id], action: 'pause' })
       await a.dispatch(a.base + 10000)
-      expect(a.received.map((r) => r.body.title)).toEqual(['[Critical] B · DOWN'])
+      expect(a.received.map((r) => r.body.title)).toEqual(['🔴 [Critical] B · DOWN'])
       await a.f.api('/monitors/bulk', 'POST', { ids: [id], action: 'resume' })
       await a.check(a.base + 15000, false, [id])
       await a.dispatch(a.base + 45000)
-      expect(a.received.map((r) => r.body.title)).toEqual(['[Critical] B · DOWN', '[Critical] A · DOWN'])
+      expect(a.received.map((r) => r.body.title)).toEqual([
+        '🔴 [Critical] B · DOWN',
+        '🔴 [Critical] A · DOWN',
+      ])
     } finally {
       await a.close()
     }
@@ -35,8 +38,8 @@ describe('queue and incident interleavings', () => {
       await a.check(a.base + 11000, true)
       await a.dispatch(a.base + 21000)
       expect(a.received.map((r) => r.body.title)).toEqual([
-        '[Critical] Two · DOWN',
-        '[Critical] Two · UP',
+        '🔴 [Critical] Two · DOWN',
+        '✅ [Critical] Two · UP',
       ])
       await a.check(a.base + 30000, false)
       await a.f.app.ctx
@@ -63,8 +66,8 @@ describe('queue and incident interleavings', () => {
       await a.check(a.base + 10000, false)
       await a.dispatch(a.base + 11000)
       expect(a.received.map((r) => r.body.title)).toEqual([
-        '[Critical] API · DOWN',
-        '[Critical] API · DOWN',
+        '🔴 [Critical] API · DOWN',
+        '🔴 [Critical] API · DOWN',
       ])
     } finally {
       await a.close()

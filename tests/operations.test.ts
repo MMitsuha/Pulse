@@ -69,9 +69,9 @@ it('notifies once when flapping starts on an even flip, suppresses repeats, and 
   await a.dispatch(a.base + 20000)
   // Flip 4 happened on recovery, so recovery for incident #2 is held while flapping.
   expect(a.received.map((r) => r.body.title)).toEqual([
-    '[Critical] edge · DOWN',
-    '[Critical] edge · UP',
-    '[Critical] edge · DOWN',
+    '🔴 [Critical] edge · DOWN',
+    '✅ [Critical] edge · UP',
+    '🔴 [Critical] edge · DOWN',
   ])
   // Flip 5 (DOWN): first outage while flapping sends one flapping notice.
   await a.check(a.base + 25000, false)
@@ -92,7 +92,7 @@ it('notifies once when flapping starts on an even flip, suppresses repeats, and 
   await a.dispatch(a.base + 65000)
   expect(await a.f.api('/monitors/' + id)).toMatchObject({ status: 'UP', flapping: false })
   expect(a.received).toHaveLength(5)
-  expect(a.received[4].body.title).toBe('[Critical] edge · UP')
+  expect(a.received[4].body.title).toBe('✅ [Critical] edge · UP')
 })
 it('alerts a suppressed outage once the monitor stabilizes in DOWN without sending a stale recovery', async () => {
   const a = await alertFixture()
@@ -122,9 +122,9 @@ it('alerts a suppressed outage once the monitor stabilizes in DOWN without sendi
   await a.dispatch(a.base + 50000)
   expect(await a.f.api('/monitors/' + id)).toMatchObject({ status: 'DOWN', flapping: false })
   expect(a.received.map((r) => r.body.title)).toEqual([
-    '[Critical] stuck · DOWN',
-    '[Critical] stuck · UP',
-    '[Critical] stuck · DOWN',
-    '[Critical] stuck · DOWN',
+    '🔴 [Critical] stuck · DOWN',
+    '✅ [Critical] stuck · UP',
+    '🔴 [Critical] stuck · DOWN',
+    '🔴 [Critical] stuck · DOWN',
   ])
 })

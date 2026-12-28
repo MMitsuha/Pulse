@@ -65,7 +65,7 @@ it('falls back to the built-in alert if a template expands to whitespace only', 
     await ctx.get('incidents')!.drain()
     await a.evaluate(a.base)
     await a.dispatch(a.base)
-    expect(a.received).toMatchObject([{ body: { title: '[Critical] API · DOWN' } }])
+    expect(a.received).toMatchObject([{ body: { title: '🔴 [Critical] API · DOWN' } }])
   } finally {
     await a.close()
   }
